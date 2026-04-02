@@ -1,0 +1,83 @@
+---
+title: "LuckPerms"
+description: "JadedSync stores each player's primary LuckPerms group in their synced data so any backend on the network can read their rank."
+---
+
+## Overview
+
+When LuckPerms is installed on the same Paper server as JadedSync, the LuckPerms integration activates automatically. On every player join, JadedSync calls the LuckPerms API to fetch the player's primary group and writes it into the player's Redis data blob under the `"luckperms"` key.
+
+Because the data lives in Redis, any other backend server on the network can read a player's rank even if the player is connected to a completely different server.
+
+## Requirements
+
+- LuckPerms must be installed on the same Paper server as JadedSync.
+- No additional configuration is needed. Detection is automatic.
+
+<Note>
+  LuckPerms is not listed as a `softdepend` in `plugin.yml` — only `CloudNet-Bridge` and `PlaceholderAPI` are. JadedSync detects LuckPerms at runtime through the Bukkit plugin manager, so load order is handled automatically as long as LuckPerms starts before JadedSync.
+</Note>
+
+## Data stored
+
+The integration stores the player's primary group as a JSON object:
+
+```json
+{"rank": "admin"}
+```
+
+The value is the string returned by `LuckPermsProvider.get().getUserManager().getUser(uuid).getPrimaryGroup()` — the same primary group you see in `/lp user <name> info`.
+
+## Reading the rank
+
+Use `JadedSyncPlayer#getIntegration(String)` to retrieve the raw JSON blob, then parse the `rank` field.
+
+```java
+JadedSyncPlayer jadedPlayer = JadedSyncAPI.getPlayer(player.getUniqueId());
+
+String json = jadedPlayer.getIntegration("luckperms"); // e.g. {"rank": "admin"}
+Document doc = Document.parse(json);
+String rank = doc.getString("rank");
+```
+
+If the integration is not active or the player has no cached data, `getIntegration` returns `"{}"` — always check for an empty document before reading fields.
+
+<Tip>
+  This is especially useful on proxy-side or hub servers where LuckPerms may not be installed. Because the rank is stored in Redis, you can display it without querying LuckPerms directly.
+</Tip>
+
+## How it works
+
+The integration is implemented in `LuckPermsIntegration`, which extends `Integration` with the ID `"luckperms"`:
+
+```java
+public class LuckPermsIntegration extends Integration {
+
+    public LuckPermsIntegration() {
+        super("luckperms");
+    }
+
+    @Override
+    public String getPlayerIntegration(JadedSyncPlayer player) {
+        return "{\"rank\": \""
+            + LuckPermsProvider.get()
+                .getUserManager()
+                .getUser(player.getUniqueId())
+                .getPrimaryGroup()
+            + "\"}";
+    }
+
+    @Override
+    public String getServerIntegration(CurrentInstance currentInstance) {
+        return "";
+    }
+}
+```
+
+`HookManager` registers it at startup if LuckPerms is present:
+
+```java
+if (plugin.getServer().getPluginManager().isPluginEnabled("LuckPerms")) {
+    plugin.getIntegrationManager().registerIntegration(new LuckPermsIntegration());
+}
+```

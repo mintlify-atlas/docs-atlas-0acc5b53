@@ -1,0 +1,106 @@
+{
+  "projectType": "sdk-library",
+  "projectName": "JadedSync",
+  "projectDescription": "A cross-server data synchronization plugin for Paper/Velocity Minecraft networks that uses Redis to sync player data, manage server instances, and provide an API for cross-server plugin communication.",
+  "theme": "palm",
+  "primaryColor": "#3ba22d",
+  "lightColor": "#050b05",
+  "darkColor": "#cfe7cc",
+  "navigation": {
+    "tabs": [
+      {
+        "tab": "Documentation",
+        "groups": [
+          {
+            "group": "Get Started",
+            "pages": [
+              "introduction",
+              "installation",
+              "configuration"
+            ]
+          },
+          {
+            "group": "Guides",
+            "pages": [
+              "guides/how-it-works",
+              "guides/server-management",
+              "guides/cross-server-messaging",
+              "guides/player-sync",
+              "guides/admin-commands"
+            ]
+          },
+          {
+            "group": "Integrations",
+            "pages": [
+              "integrations/overview",
+              "integrations/luckperms",
+              "integrations/placeholderapi",
+              "integrations/cloudnet"
+            ]
+          }
+        ]
+      },
+      {
+        "tab": "Developer API",
+        "groups": [
+          {
+            "group": "API Reference",
+            "pages": [
+              "api/overview",
+              "api/maven-setup",
+              "api/jadedsync-api",
+              "api/integration",
+              "api/player",
+              "api/server-instance"
+            ]
+          },
+          {
+            "group": "Examples",
+            "pages": [
+              "api/examples/custom-integration",
+              "api/examples/cross-server-actions"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "keyFeatures": [
+    "Cross-server player data synchronization via Redis",
+    "Dynamic server registration with Velocity proxy",
+    "Server instance health monitoring with heartbeat system",
+    "Cross-server messaging and player transfer API",
+    "Plugin Integration API for extending data with custom JSON blobs",
+    "Admin GUIs for managing and viewing server instances and players",
+    "PlaceholderAPI support for network player count and server name",
+    "Built-in LuckPerms integration for rank sync across servers",
+    "Server tagging system for grouping and filtering instances",
+    "Auto-shutdown logic for CLOSED server instances"
+  ],
+  "publicApiSurface": [
+    "JadedSyncAPI.getPlayer(UUID)",
+    "JadedSyncAPI.getPlayer(String username)",
+    "JadedSyncAPI.getPlayers()",
+    "JadedSyncAPI.playerExists(UUID)",
+    "JadedSyncAPI.getInstances()",
+    "JadedSyncAPI.getInstance(String name)",
+    "JadedSyncAPI.getPlayerCount()",
+    "JadedSyncAPI.sendMessage(Collection<UUID>, String message)",
+    "JadedSyncAPI.sendToServer(Collection<UUID>, String server)",
+    "JadedSyncAPI.summonPlayer(Collection<UUID>)",
+    "JadedSyncAPI.registerIntegration(Integration)",
+    "JadedSyncAPI.getIntegration(String id)",
+    "Integration.getPlayerIntegration(JadedSyncPlayer)",
+    "Integration.getServerIntegration(CurrentInstance)",
+    "Integration.onMessageReceive(String message)",
+    "Integration.onPlayerJoin(JadedSyncPlayer)",
+    "Integration.publish(String message)",
+    "JadedSyncPlayer.syncData()",
+    "JadedSyncPlayer.updateIntegrations()",
+    "ServerInstance.getIntegration(String id)",
+    "ServerInstance.hasTag(String tag)",
+    "InstanceMonitor.getInstances()",
+    "InstanceMonitor.fromTag(String tag)",
+    "InstanceMonitor.fromTags(Collection<String> tags)"
+  ]
+}

@@ -1,0 +1,185 @@
+---
+title: "Configuration"
+description: "Complete reference for the JadedSync Bukkit and Velocity config.yml files."
+---
+
+JadedSync generates a `config.yml` on first start for both the Bukkit and Velocity plugins. You need to edit these files on every server and proxy to connect them to your Redis instance.
+
+<Note>
+  On the Bukkit plugin, JadedSync does **not** activate until you explicitly set `Redis.set: true`. This acts as a deliberate confirmation that your Redis credentials are filled in correctly before the plugin attempts a connection.
+</Note>
+
+## Bukkit config.yml
+
+Located at `plugins/JadedSync/config.yml` on each Paper server.
+
+```yaml plugins/JadedSync/config.yml
+file-version: 1
+
+# The connection information for the Redis server.
+# Once set, make "set" true.
+Redis:
+  host: "127.0.0.1"
+  port: 6379
+  username: ""
+  password: ""
+  set: false
+
+Server:
+  name: "server"
+  tags:
+    - "tag"
+```
+
+### Redis settings
+
+<ParamField path="Redis.host" type="string" required>
+  The hostname or IP address of your Redis server. Use `127.0.0.1` if Redis runs on the same machine as this game server.
+</ParamField>
+
+<ParamField path="Redis.port" type="integer" required>
+  The port Redis is listening on. The default Redis port is `6379`.
+</ParamField>
+
+<ParamField path="Redis.username" type="string">
+  The Redis username for ACL-based authentication. Leave empty (`""`) if your Redis instance does not use ACL usernames (this is the default for most self-hosted Redis setups).
+</ParamField>
+
+<ParamField path="Redis.password" type="string">
+  The Redis password. Leave empty (`""`) if your Redis instance has no password set. If you use `requirepass` in your `redis.conf`, set it here.
+</ParamField>
+
+<ParamField path="Redis.set" type="boolean" required>
+  Controls whether JadedSync actually connects to Redis. Set this to `true` only after you have filled in the correct host, port, and credentials. JadedSync will not start synchronizing data until this is `true`.
+</ParamField>
+
+### Server settings
+
+<ParamField path="Server.name" type="string" required>
+  The unique identifier for this server on the network. This name is broadcast to Redis and used by the Velocity proxy to register the backend. Every server on your network must have a distinct name.
+
+  If **CloudNet-Bridge** is installed, this value is ignored and the CloudNet service name is used instead.
+</ParamField>
+
+<ParamField path="Server.tags" type="array">
+  A list of string tags assigned to this server. Tags let you group or filter servers by type — for example, all lobby servers could share a `lobby` tag, while all minigame servers share a `game` tag. Your plugins can query the network for all servers with a given tag.
+
+  The default list contains a single placeholder entry (`"tag"`). Replace it with meaningful values for your network, or remove all entries for an untagged server.
+</ParamField>
+
+## Velocity config.yml
+
+Located at `plugins/jadedsync/config.yml` on the Velocity proxy.
+
+```yaml plugins/jadedsync/config.yml
+file-version: 1
+
+# Redis
+# Syncs data across servers.
+Redis:
+  host: "127.0.0.1"
+  port: 6379
+  username: ""
+  password: ""
+```
+
+### Redis settings
+
+The Velocity config has the same four Redis connection fields as the Bukkit config. There is no `Redis.set` flag — the Velocity plugin connects to Redis immediately on startup using these values.
+
+<ParamField path="Redis.host" type="string" required>
+  Hostname or IP address of your Redis server. Must point to the same Redis instance used by all your backend Paper servers.
+</ParamField>
+
+<ParamField path="Redis.port" type="integer" required>
+  Port Redis is listening on. Default is `6379`.
+</ParamField>
+
+<ParamField path="Redis.username" type="string">
+  Redis ACL username. Leave empty if you are not using Redis ACL authentication.
+</ParamField>
+
+<ParamField path="Redis.password" type="string">
+  Redis password. Leave empty if your Redis instance has no password.
+</ParamField>
+
+## Common Redis configurations
+
+<Tabs>
+  <Tab title="Local Redis (no auth)">
+    The simplest setup: Redis runs on the same machine as your servers with no password. Use this for development or single-machine networks.
+
+    ```yaml
+    Redis:
+      host: "127.0.0.1"
+      port: 6379
+      username: ""
+      password: ""
+      set: true
+    ```
+  </Tab>
+  <Tab title="Remote Redis with password">
+    Redis runs on a separate server and uses `requirepass` authentication. This is typical for production networks with a dedicated Redis host.
+
+    ```yaml
+    Redis:
+      host: "10.0.0.5"
+      port: 6379
+      username: ""
+      password: "your-redis-password"
+      set: true
+    ```
+  </Tab>
+  <Tab title="Remote Redis with ACL">
+    Redis uses ACL-based authentication (introduced in Redis 6). Set both `username` and `password` to match an entry in your `redis.conf` ACL list.
+
+    ```yaml
+    Redis:
+      host: "10.0.0.5"
+      port: 6379
+      username: "jadedsync"
+      password: "your-acl-password"
+      set: true
+    ```
+  </Tab>
+</Tabs>
+
+## file-version
+
+Both config files contain a `file-version: 1` field. Do not change this value. JadedSync uses it internally to detect when the config schema has changed and needs to be migrated.
+
+## Server naming and CloudNet
+
+Each Paper server's `Server.name` must be unique across your network. JadedSync registers this name with Redis and the Velocity proxy uses it as the backend server identifier.
+
+If you run your network with **CloudNet**, install the CloudNet-Bridge plugin on each Paper server and declare it as a soft dependency. JadedSync will then read the server name from CloudNet's task/service name automatically, ignoring `Server.name` in `config.yml`. This keeps your server names in sync with your CloudNet task configuration without any duplicate configuration.
+
+## Server tags
+
+Tags are free-form strings you assign to a server to describe its role or type:
+
+```yaml
+Server:
+  name: "lobby-1"
+  tags:
+    - "lobby"
+    - "hub"
+```
+
+You can assign multiple tags to the same server. Tags are stored in Redis alongside the server record and can be queried from any server on the network via the JadedSync API. Common uses include:
+
+- Routing players to a server type (e.g., "send me to any `lobby` server")
+- Filtering server lists in network status UIs
+- Targeting broadcast commands at a subset of servers
+
+<Tip>
+  Keep tag names lowercase and consistent across all your servers. Inconsistent casing (e.g., `Lobby` vs `lobby`) will cause tag queries to miss servers.
+</Tip>
+
+## Applying changes
+
+After editing `config.yml` on any server, restart that server for the changes to take effect. There is no live-reload command.
+
+<Warning>
+  If you change `Server.name` on a running network, the old server name may remain in Redis until it expires. Restart the affected server and the Velocity proxy together to ensure the proxy's backend list is consistent.
+</Warning>

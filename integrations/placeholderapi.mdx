@@ -1,0 +1,69 @@
+---
+title: "PlaceholderAPI"
+description: "JadedSync registers a PlaceholderAPI expansion that exposes network-wide player counts and server names to any PAPI-compatible plugin."
+---
+
+## Overview
+
+When PlaceholderAPI is installed on the same Paper server as JadedSync, JadedSync automatically registers a `PlaceholderExpansion` with the identifier `jadedsync`. Any plugin that supports PAPI placeholders — scoreboards, tab lists, holograms, chat formatters — can then use these placeholders to display live network data.
+
+## Requirements
+
+- PlaceholderAPI must be installed on the same Paper server as JadedSync.
+- No additional configuration is required. The expansion is registered automatically at startup.
+
+## Available placeholders
+
+| Placeholder | Returns |
+|---|---|
+| `%jadedsync_player_count%` | Total number of players currently on the network, as tracked by JadedSync across all backends. |
+| `%jadedsync_server_name%` | The name of the current server instance (from `config.yml` or CloudNet, depending on your setup). |
+
+### `%jadedsync_player_count%`
+
+Returns the network-wide online player count from `JadedSyncAPI.getPlayerCount()`. This value is synced via Redis so it reflects all backends, not just the local server.
+
+**Example use cases:** network-wide player count in a scoreboard, a hologram on a hub server showing total online players.
+
+### `%jadedsync_server_name%`
+
+Returns the name of the current backend server from `JadedSyncAPI.getCurrentInstance().getName()`. This is the same name JadedSync uses to key server heartbeat data in Redis.
+
+**Example use cases:** displaying the current server name in a tab list header, per-server scoreboards that label which backend a player is on.
+
+## How it works
+
+The expansion class is `Placeholders`, registered at startup by `HookManager` if PlaceholderAPI is present:
+
+```java
+if (plugin.getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+    new Placeholders(plugin).register();
+}
+```
+
+The `onPlaceholderRequest` implementation matches on the identifier string:
+
+```java
+@Override
+public String onPlaceholderRequest(Player player, String identifier) {
+    if (identifier.contains("player_count")) {
+        return "" + JadedSyncAPI.getPlayerCount();
+    }
+
+    if (identifier.contains("server_name")) {
+        return JadedSyncAPI.getCurrentInstance().getName();
+    }
+
+    return null;
+}
+```
+
+The expansion identifier is `jadedsync`, so all placeholders follow the pattern `%jadedsync_<identifier>%`.
+
+<Note>
+  The expansion sets `persist()` to `true`, which means it stays registered even if PlaceholderAPI is reloaded with `/papi reload`. You do not need to restart the server after a PAPI reload.
+</Note>
+
+<Warning>
+  Both placeholders are available regardless of whether the requesting player is online. `player_count` and `server_name` do not use the `player` argument, so they work correctly in offline contexts such as BungeeCord tab list plugins.
+</Warning>

@@ -1,0 +1,97 @@
+---
+title: "Maven Setup"
+description: "Add JadedSync as a compile-time dependency using Maven or Gradle and configure your plugin.yml."
+---
+
+JadedSync is published to JitPack. Because the plugin is already present on the server at runtime, you declare it with `provided` scope — your jar does not need to bundle it.
+
+## Maven
+
+<Steps>
+  <Step title="Add the JitPack repository">
+    Add the JitPack repository to your `pom.xml` inside `<repositories>`:
+
+    ```xml
+    <repository>
+        <id>jitpack.io</id>
+        <url>https://jitpack.io</url>
+    </repository>
+    ```
+  </Step>
+  <Step title="Add the dependency">
+    Add the JadedSync bukkit artifact inside `<dependencies>`. Use `provided` scope so the jar is not shaded into your plugin:
+
+    ```xml
+    <dependency>
+        <groupId>com.github.JadedMC.JadedSync</groupId>
+        <artifactId>bukkit</artifactId>
+        <version>VERSION</version>
+        <scope>provided</scope>
+    </dependency>
+    ```
+
+    Replace `VERSION` with the Git tag or commit hash you want to use. You can find available versions on the [JitPack page](https://jitpack.io/#JadedMC/JadedSync) for the project.
+  </Step>
+  <Step title="Configure plugin.yml">
+    Tell Bukkit that your plugin requires (or optionally uses) JadedSync by adding it to your `plugin.yml`:
+
+    **Hard dependency** — your plugin will not load if JadedSync is absent:
+    ```yaml
+    depend:
+      - JadedSync
+    ```
+
+    **Soft dependency** — your plugin loads even without JadedSync, but you must guard API calls with a runtime check:
+    ```yaml
+    softdepend:
+      - JadedSync
+    ```
+  </Step>
+</Steps>
+
+## Gradle
+
+<Tabs>
+  <Tab title="Groovy DSL">
+    ```groovy
+    repositories {
+        maven { url 'https://jitpack.io' }
+    }
+
+    dependencies {
+        compileOnly 'com.github.JadedMC.JadedSync:bukkit:VERSION'
+    }
+    ```
+  </Tab>
+  <Tab title="Kotlin DSL">
+    ```kotlin
+    repositories {
+        maven("https://jitpack.io")
+    }
+
+    dependencies {
+        compileOnly("com.github.JadedMC.JadedSync:bukkit:VERSION")
+    }
+    ```
+  </Tab>
+</Tabs>
+
+<Note>
+  Always use `compileOnly` in Gradle (equivalent to Maven's `provided`). Bundling JadedSync into your plugin's shaded jar will cause class conflicts at runtime because the server already loads JadedSync as a separate plugin.
+</Note>
+
+## Verifying the setup
+
+After adding the dependency, you should be able to import and call the API in your plugin:
+
+```java
+import net.jadedmc.jadedsync.api.JadedSyncAPI;
+
+// In your onEnable or a command handler:
+int networkPlayers = JadedSyncAPI.getPlayerCount();
+```
+
+If you get a `ClassNotFoundException` at runtime, check that:
+1. JadedSync is installed in your server's `plugins/` folder.
+2. Your `plugin.yml` lists `JadedSync` under `depend` or `softdepend`.
+3. The dependency scope is `provided` / `compileOnly` — not `compile` or `implementation`.

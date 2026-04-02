@@ -1,0 +1,72 @@
+---
+title: "CloudNet"
+description: "When CloudNet-Bridge is present, JadedSync reads the server name directly from CloudNet's wrapper configuration instead of config.yml."
+---
+
+## Overview
+
+[CloudNet](https://cloudnetservice.eu) is a Minecraft server management platform that provisions and orchestrates backend servers dynamically. When you run JadedSync on a network managed by CloudNet, the server name configured in `config.yml` is unnecessary — CloudNet already knows each server's name through its own wrapper configuration.
+
+JadedSync detects `CloudNet-Bridge` at startup and, if present, sources the server name from CloudNet's `WrapperConfiguration` instead of the `Server.name` field in `config.yml`.
+
+## Requirements
+
+- CloudNet 4.x with the `CloudNet-Bridge` module installed.
+- `CloudNet-Bridge` must be loaded before JadedSync starts. It is declared as a `softdepend` in JadedSync's `plugin.yml`, so Bukkit handles load order automatically.
+
+<Note>
+  JadedSync is fully functional without CloudNet. The `softdepend` declaration means `CloudNet-Bridge` is optional — if it is not present, JadedSync falls back to reading `Server.name` from `config.yml` as normal.
+</Note>
+
+## Effect on server naming
+
+Without CloudNet, JadedSync reads the server name from your `config.yml`:
+
+```yaml
+Server:
+  name: "lobby-1"
+```
+
+With `CloudNet-Bridge` installed, that setting is ignored entirely. JadedSync calls CloudNet's API to get the service name assigned by CloudNet at provision time:
+
+```java
+if (plugin.getServer().getPluginManager().isPluginEnabled("CloudNet-Bridge")) {
+    this.name = InjectionLayer.ext()
+        .instance(WrapperConfiguration.class)
+        .serviceInfoSnapshot()
+        .name();
+} else {
+    this.name = plugin.getConfigManager().getConfig().getString("Server.name");
+}
+```
+
+The name CloudNet provides is used everywhere JadedSync uses the server name: Redis heartbeat keys, the `%jadedsync_server_name%` placeholder, and `JadedSyncAPI.getCurrentInstance().getName()`.
+
+## Use case
+
+If you are already using CloudNet to manage your backend servers, you get automatic and consistent server naming without any manual `config.yml` edits per server. When CloudNet spins up a new `lobby-1`, `lobby-2`, or `minigames-3` instance, JadedSync picks up the correct name immediately.
+
+<Tip>
+  Because each CloudNet-managed server already has a unique name from CloudNet, you never have to worry about two servers sharing the same `Server.name` value — a misconfiguration that would cause Redis key collisions in a manually managed setup.
+</Tip>
+
+## Dependency details
+
+CloudNet 4.x is declared as a `provided` Maven dependency in the Bukkit module:
+
+```xml
+<dependency>
+    <groupId>eu.cloudnetservice.cloudnet</groupId>
+    <artifactId>wrapper-jvm-api</artifactId>
+    <version>4.0.0-RC14</version>
+    <scope>provided</scope>
+</dependency>
+```
+
+And as a soft dependency in `plugin.yml`:
+
+```yaml
+softdepend: [ CloudNet-Bridge, PlaceholderAPI ]
+```
+
+The `provided` scope means the CloudNet API classes are on the classpath at compile time but are not bundled into JadedSync's JAR — they are supplied by the CloudNet runtime environment at server start.

@@ -1,0 +1,317 @@
+---
+title: "JadedSyncAPI"
+description: "Complete reference for the static JadedSyncAPI class — the primary entry point for all JadedSync API operations."
+---
+
+`JadedSyncAPI` is a static utility class. You never instantiate it — just call its methods directly. All methods are in the `net.jadedmc.jadedsync.api` package.
+
+<Warning>
+  Methods that read from Redis (any method **not** backed by the local player cache) perform blocking I/O. Call them from an async context — either via the `Async` variant methods or inside `Bukkit.getScheduler().runTaskAsynchronously(...)`.
+</Warning>
+
+---
+
+## Player lookup
+
+### `getPlayer(UUID uuid)`
+
+```java
+public static JadedSyncPlayer getPlayer(@NotNull final UUID uuid)
+```
+
+Returns the `JadedSyncPlayer` for the given UUID. Checks the local in-memory cache first; if the player is not cached, reads their data from Redis. Returns `null` if the player has no entry in Redis.
+
+**This is a blocking call.** Run it asynchronously.
+
+---
+
+### `getPlayer(String username)`
+
+```java
+public static JadedSyncPlayer getPlayer(@NotNull final String username)
+```
+
+Returns the `JadedSyncPlayer` for the given username by scanning all players currently stored in Redis. The lookup is case-insensitive. Returns `null` if no match is found.
+
+**This is a blocking call.** Run it asynchronously.
+
+---
+
+### `getPlayerAsync(UUID uuid)`
+
+```java
+public static CompletableFuture<JadedSyncPlayer> getPlayerAsync(@NotNull final UUID uuid)
+```
+
+Async wrapper around `getPlayer(UUID)`. Returns a `CompletableFuture` that resolves to the `JadedSyncPlayer`, or `null` if not found.
+
+```java
+JadedSyncAPI.getPlayerAsync(player.getUniqueId()).thenAccept(syncPlayer -> {
+    if (syncPlayer != null) {
+        player.sendMessage("Your server: " + syncPlayer.getServer());
+    }
+});
+```
+
+---
+
+### `getPlayerAsync(String username)`
+
+```java
+public static CompletableFuture<JadedSyncPlayer> getPlayerAsync(@NotNull final String username)
+```
+
+Async wrapper around `getPlayer(String)`.
+
+---
+
+### `getPlayers()`
+
+```java
+public static JadedSyncPlayerMap getPlayers()
+```
+
+Returns a `JadedSyncPlayerMap` (a `HashMap<UUID, JadedSyncPlayer>`) containing every player currently stored in Redis across the entire network. This scans all `jadedsync:players:*` keys.
+
+**This is a blocking call.** Run it asynchronously.
+
+---
+
+### `getPlayers(Collection<UUID> uuids)`
+
+```java
+public static List<JadedSyncPlayer> getPlayers(@NotNull final Collection<UUID> uuids)
+```
+
+Returns a `List<JadedSyncPlayer>` for the provided UUIDs. Players that don't exist in Redis are silently skipped.
+
+**This is a blocking call.** Run it asynchronously.
+
+---
+
+### `getPlayersAsync()`
+
+```java
+public static CompletableFuture<JadedSyncPlayerMap> getPlayersAsync()
+```
+
+Async wrapper around `getPlayers()`.
+
+---
+
+### `getPlayersAsync(Collection<UUID> uuids)`
+
+```java
+public static CompletableFuture<List<JadedSyncPlayer>> getPlayersAsync(@NotNull final Collection<UUID> uuids)
+```
+
+Async wrapper around `getPlayers(Collection<UUID>)`.
+
+---
+
+### `hasPlayer(UUID uuid)`
+
+```java
+public static boolean hasPlayer(@NotNull final UUID uuid)
+```
+
+Returns `true` if a player with the given UUID has an entry stored in Redis. This is a lightweight key existence check — it does not deserialize the player object.
+
+**This is a blocking call.** Run it asynchronously.
+
+---
+
+### `hasPlayerAsync(UUID uuid)`
+
+```java
+public static CompletableFuture<Boolean> hasPlayerAsync(@NotNull final UUID uuid)
+```
+
+Async wrapper around `hasPlayer(UUID)`.
+
+---
+
+## Server instances
+
+### `getCurrentInstance()`
+
+```java
+public static CurrentInstance getCurrentInstance()
+```
+
+Returns the `CurrentInstance` object representing the server this code is running on. This is always available synchronously — no Redis read is needed.
+
+---
+
+### `getInstances()`
+
+```java
+public static Collection<ServerInstance> getInstances()
+```
+
+Returns a `Collection<ServerInstance>` of every server currently registered in Redis. Each call reads fresh data from Redis.
+
+**This is a blocking call.** Run it asynchronously.
+
+---
+
+### `getInstancesAsync()`
+
+```java
+public static CompletableFuture<Collection<ServerInstance>> getInstancesAsync()
+```
+
+Async wrapper around `getInstances()`.
+
+```java
+JadedSyncAPI.getInstancesAsync().thenAccept(instances -> {
+    for (ServerInstance instance : instances) {
+        Bukkit.getLogger().info(instance.getName() + ": " + instance.getOnline() + " players");
+    }
+});
+```
+
+---
+
+### `getPlayerCount()`
+
+```java
+public static int getPlayerCount()
+```
+
+Returns the cached total player count across all servers on the network. This value is refreshed every 30 seconds — it is not a live Redis read, so it is safe to call on the main thread.
+
+---
+
+## Messaging and routing
+
+### `sendMessage(Collection<UUID> uuids, String message)`
+
+```java
+public static void sendMessage(@NotNull final Collection<UUID> uuids, @NotNull final String message)
+```
+
+Sends a chat message to every player in `uuids`, regardless of which server they are on. The message is published to Redis pub/sub and delivered by whichever server each player is currently connected to. Supports MiniMessage and Legacy formatting codes.
+
+<ParamField body="uuids" type="Collection<UUID>" required>
+  The UUIDs of the players to message.
+</ParamField>
+<ParamField body="message" type="String" required>
+  The message to send. MiniMessage (e.g. `<red>Hello`) and Legacy (`&cHello`) formats are both supported.
+</ParamField>
+
+Additional overloads are available for convenience:
+
+| Signature | Notes |
+|---|---|
+| `sendMessage(UUID uuid, String message)` | Single player by UUID |
+| `sendMessage(String uuid, String message)` | Single player by UUID string; accepts comma-separated UUIDs |
+| `sendMessage(JadedSyncPlayer player, String message)` | Single player from a `JadedSyncPlayer` |
+| `sendMessage(OfflinePlayer player, String message)` | Single player from a Bukkit `OfflinePlayer` |
+
+---
+
+### `sendToServer(Collection<UUID>...)`  / `sendToServer(UUID, String)` overloads
+
+```java
+public static void sendToServer(@NotNull final UUID uuid, @NotNull final String serverName)
+public static void sendToServer(@NotNull final UUID uuid, @NotNull final ServerInstance serverInstance)
+public static void sendToServer(@NotNull final JadedSyncPlayer jadedSyncPlayer, @NotNull final String serverName)
+public static void sendToServer(@NotNull final JadedSyncPlayer jadedSyncPlayer, @NotNull final ServerInstance serverInstance)
+public static void sendToServer(@NotNull final OfflinePlayer offlinePlayer, @NotNull final String serverName)
+public static void sendToServer(@NotNull final OfflinePlayer offlinePlayer, @NotNull final ServerInstance serverInstance)
+```
+
+Transfers a player to the named server by publishing a `connect` event to Redis. The Velocity proxy (or any proxy listening to the `jadedsync` channel) handles the actual connection transfer. The player can be on any server on the network.
+
+<ParamField body="uuid / jadedSyncPlayer / offlinePlayer" type="UUID | JadedSyncPlayer | OfflinePlayer" required>
+  The player to transfer. All common representations are accepted.
+</ParamField>
+<ParamField body="serverName / serverInstance" type="String | ServerInstance" required>
+  The destination server, either by name string or as a `ServerInstance` object.
+</ParamField>
+
+---
+
+### `summonPlayer(UUID uuid)`
+
+```java
+public static void summonPlayer(@NotNull final UUID uuid)
+public static void summonPlayer(@NotNull final OfflinePlayer offlinePlayer)
+```
+
+Transfers the given player to the **current** server (the one calling this method). Internally calls `sendToServer` with `getCurrentInstance().getName()` as the destination.
+
+---
+
+### `summonPlayers(Collection<UUID> uuids)`
+
+```java
+public static void summonPlayers(@NotNull final Collection<UUID> uuids)
+```
+
+Transfers a group of players to the current server in a single call.
+
+---
+
+## Integrations
+
+### `registerIntegration(Integration integration)`
+
+```java
+public static void registerIntegration(@NotNull final Integration integration)
+```
+
+Registers a custom `Integration` with JadedSync. Once registered, JadedSync calls `getPlayerIntegration` and `getServerIntegration` on every heartbeat cycle to keep player and server data up to date in Redis. Call this in your plugin's `onEnable`.
+
+---
+
+### `getIntegration(String id)`
+
+```java
+public static Integration getIntegration(@NotNull final String id)
+```
+
+Returns the registered `Integration` with the given ID, or `null` if no integration with that ID has been registered.
+
+---
+
+### `getIntegrations()`
+
+```java
+public static Collection<Integration> getIntegrations()
+```
+
+Returns a `Collection` of all currently registered integrations.
+
+---
+
+### `hasIntegration(String integration)`
+
+```java
+public static boolean hasIntegration(@NotNull final String integration)
+```
+
+Returns `true` if an integration with the given ID has been registered.
+
+---
+
+### `updatePlayerIntegrations(Player player)`
+
+```java
+public static void updatePlayerIntegrations(@NotNull final Player player)
+```
+
+Forces a full refresh of all integration data for the given online player and writes the updated data back to Redis via `syncData()`. Use this after you have changed external data (e.g. a rank change in LuckPerms) and want the Redis snapshot to reflect it immediately rather than waiting for the next automatic update.
+
+---
+
+## Redis access
+
+### `getRedis()`
+
+```java
+public static Redis getRedis()
+```
+
+Returns the underlying `Redis` wrapper used by JadedSync. Use this if you need direct access to the Redis connection — for example, to publish custom pub/sub messages or read/write your own keys.

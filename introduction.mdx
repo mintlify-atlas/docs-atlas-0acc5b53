@@ -1,0 +1,79 @@
+---
+title: "Introduction"
+description: "What JadedSync is, how it works, and when you'd want to use it on a multi-server Minecraft network."
+---
+
+JadedSync is a cross-server data synchronization plugin for Minecraft networks built on Paper and Velocity. It uses Redis as a shared message bus and data store so that every backend game server and your Velocity proxy can see the same real-time state — player locations, server health, custom plugin data, and more.
+
+Without something like JadedSync, each server in a network is an island. Player data lives only on the server they're currently connected to, servers have no awareness of each other, and building features that span multiple servers requires writing custom plugin message wiring for every use case. JadedSync solves all of that in one installable plugin.
+
+## Architecture overview
+
+JadedSync consists of two separate JARs that work together:
+
+| Component | Platform | Role |
+|---|---|---|
+| **Bukkit plugin** | Paper 1.20.4+ | Runs on each game server. Connects to Redis, registers the server, syncs player data, and exposes the developer API. |
+| **Velocity plugin** | Velocity proxy | Runs on your proxy. Listens for server registration events from Redis and keeps `velocity.toml` backend entries up to date automatically. |
+
+Both components talk exclusively through Redis — they never open direct connections to each other. This means you can add or remove game servers without touching the proxy configuration by hand.
+
+```
+┌─────────────┐     Redis pub/sub     ┌─────────────┐
+│  Paper (s1) │ ◄───────────────────► │  Paper (s2) │
+└─────────────┘                       └─────────────┘
+       ▲                                     ▲
+       │           Redis storage             │
+       └──────────────────┬──────────────────┘
+                          │
+                   ┌──────▼──────┐
+                   │  Velocity   │
+                   │    proxy    │
+                   └─────────────┘
+```
+
+## Key capabilities
+
+<CardGroup cols={2}>
+  <Card title="Cross-server messaging" icon="paper-plane">
+    Publish messages to named channels and subscribe to them from any server on the network. No custom BungeeCord plugin messages required.
+  </Card>
+  <Card title="Dynamic proxy registration" icon="network-wired">
+    When a backend server starts, it registers itself with Redis. The Velocity plugin picks up the event and adds the server to the proxy automatically. When the server stops, it is removed the same way.
+  </Card>
+  <Card title="Player data sync" icon="users">
+    Player records — name, UUID, current server, and custom integration blobs — are stored in Redis when a player connects and removed when they disconnect. Any server can look up any online player instantly.
+  </Card>
+  <Card title="Server monitoring" icon="server">
+    Every backend broadcasts a heartbeat every 5 seconds. You can track server status (Online, Full, Closed, Maintenance) and detect unresponsive servers from anywhere on the network.
+  </Card>
+  <Card title="Remote server control" icon="terminal">
+    Send commands to other servers on the network. Move players between servers, broadcast messages network-wide, or trigger game events from a different backend.
+  </Card>
+  <Card title="Developer API" icon="code">
+    Attach custom JSON blobs to players and servers via named integrations. Listen for and publish cross-server events from inside your own plugin with a simple Java API.
+  </Card>
+</CardGroup>
+
+## When to use JadedSync
+
+JadedSync is designed for Minecraft networks running multiple backend Paper servers behind a Velocity proxy. It is the right tool when you need any of the following:
+
+- A network-wide player count or player list across all servers
+- Players to be transferred between servers programmatically
+- Custom plugin data to follow a player as they move between servers
+- Servers to join and leave the proxy without manual `velocity.toml` edits
+- Plugin features that span multiple backend servers (lobbies, queues, cross-server chat, etc.)
+
+If you run a single standalone Paper server with no proxy, JadedSync is not needed.
+
+## Get started
+
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Download JadedSync and install it on your Paper servers and Velocity proxy.
+  </Card>
+  <Card title="Configuration" icon="gear" href="/configuration">
+    Connect JadedSync to Redis and configure server names and tags.
+  </Card>
+</CardGroup>

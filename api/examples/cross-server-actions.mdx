@@ -1,0 +1,263 @@
+---
+title: "Cross-server actions"
+description: "Practical examples for sending messages, transferring players, querying the network, and finding servers using the JadedSync API."
+---
+
+These examples cover the most common cross-server operations you will perform with JadedSync. All of them publish commands through Redis, so they work regardless of which server calls them.
+
+<Note>
+  Methods that read from Redis — `getPlayer`, `getPlayers`, `getInstances`, and their variants — block the calling thread while waiting for a Redis response. Always call them from an async context or use the `Async` suffixed variants to avoid stalling your server's main thread.
+</Note>
+
+---
+
+## Send a message to a player on any server
+
+Use `JadedSyncAPI.sendMessage` to deliver a chat message to a player no matter which server they are currently on. The message supports [MiniMessage](https://docs.advntr.dev/minimessage/) formatting tags as well as legacy `&` color codes.
+
+```java
+import net.jadedmc.jadedsync.api.JadedSyncAPI;
+import java.util.UUID;
+
+// Notify a player that their friend has joined the network.
+public void notifyFriendJoined(final UUID recipientUuid, final String friendName) {
+    JadedSyncAPI.sendMessage(
+        recipientUuid,
+        "<green><bold>" + friendName + "</bold></green><gray> has joined the network!</gray>"
+    );
+}
+```
+
+To send the same message to multiple players at once, pass a `Collection<UUID>`:
+
+```java
+import net.jadedmc.jadedsync.api.JadedSyncAPI;
+import java.util.Collection;
+import java.util.UUID;
+
+public void announceToParty(final Collection<UUID> partyMembers, final String announcement) {
+    JadedSyncAPI.sendMessage(partyMembers, "<yellow>[Party] " + announcement);
+}
+```
+
+You can also pass a `JadedSyncPlayer` or a Bukkit `OfflinePlayer` directly — the overloads are equivalent.
+
+<Tip>
+  MiniMessage tags like `<red>`, `<bold>`, `<gradient:...>`, and `<click:...>` are all supported. Legacy `&c`, `&l` codes work too.
+</Tip>
+
+---
+
+## Transfer a player to another server
+
+Use `JadedSyncAPI.sendToServer` to move a player to a specific server by name. This goes through the Velocity proxy, so the player experiences a seamless transfer with no disconnect.
+
+```java
+import net.jadedmc.jadedsync.api.JadedSyncAPI;
+import java.util.UUID;
+
+// Move a player to a minigame server when they click "Play".
+public void sendToMinigame(final UUID playerUuid, final String serverName) {
+    JadedSyncAPI.sendToServer(playerUuid, serverName);
+}
+```
+
+If you have a `ServerInstance` object (for example from `getInstances()`), you can pass it directly instead of its name:
+
+```java
+import net.jadedmc.jadedsync.api.JadedSyncAPI;
+import net.jadedmc.jadedsync.api.server.ServerInstance;
+import java.util.UUID;
+
+public void sendToInstance(final UUID playerUuid, final ServerInstance target) {
+    JadedSyncAPI.sendToServer(playerUuid, target);
+}
+```
+
+`sendToServer` also accepts a `JadedSyncPlayer` or `OfflinePlayer` in place of a `UUID`.
+
+---
+
+## Summon a player to the current server
+
+Use `JadedSyncAPI.summonPlayer` to pull a player from wherever they are on the network onto the server that calls the method. This is useful for admin commands and game mechanics that require a player to be local.
+
+```java
+import net.jadedmc.jadedsync.api.JadedSyncAPI;
+import org.bukkit.command.CommandSender;
+import java.util.UUID;
+
+// Admin command: /summon <player>
+public void summonPlayer(final CommandSender sender, final UUID targetUuid) {
+    // Verify the player exists on the network before summoning.
+    JadedSyncAPI.hasPlayerAsync(targetUuid).thenAccept(exists -> {
+        if (!exists) {
+            sender.sendMessage("That player is not online.");
+            return;
+        }
+
+        JadedSyncAPI.summonPlayer(targetUuid);
+        sender.sendMessage("Summoning player...");
+    });
+}
+```
+
+To summon a group of players — for example, an entire party — use `summonPlayers(Collection<UUID>)`:
+
+```java
+import net.jadedmc.jadedsync.api.JadedSyncAPI;
+import java.util.Collection;
+import java.util.UUID;
+
+public void summonParty(final Collection<UUID> partyMembers) {
+    JadedSyncAPI.summonPlayers(partyMembers);
+}
+```
+
+---
+
+## Query all online players across the network
+
+Use `JadedSyncAPI.getPlayersAsync()` to retrieve every player currently cached in Redis. Each entry is a `JadedSyncPlayer` object with their name, UUID, current server, skin, and any integration data.
+
+```java
+import net.jadedmc.jadedsync.api.JadedSyncAPI;
+import net.jadedmc.jadedsync.api.player.JadedSyncPlayer;
+import net.jadedmc.jadedsync.api.player.JadedSyncPlayerMap;
+
+public void printNetworkRoster() {
+    JadedSyncAPI.getPlayersAsync().thenAccept((JadedSyncPlayerMap players) -> {
+        System.out.println("Players online across the network: " + players.size());
+
+        for (final JadedSyncPlayer player : players.values()) {
+            System.out.println(
+                "  " + player.getName()
+                + " — server: " + player.getServer()
+                + " — joined: " + player.getJoinedTime()
+            );
+        }
+    });
+}
+```
+
+`JadedSyncPlayerMap` is a `Map<UUID, JadedSyncPlayer>`, so you can look up players by UUID directly:
+
+```java
+JadedSyncAPI.getPlayersAsync().thenAccept(players -> {
+    final JadedSyncPlayer target = players.get(someUuid);
+    if (target != null) {
+        // Process target...
+    }
+});
+```
+
+<Warning>
+  `getPlayersAsync()` fetches every player key from Redis. On large networks this can be a heavy operation. Cache the result if you need to call it repeatedly, and avoid calling it inside hot loops.
+</Warning>
+
+---
+
+## Find servers by tag
+
+Tags let you group servers by role (for example, `"lobby"`, `"survival"`, `"minigame"`). Use `JadedSyncAPI.getInstancesAsync()` to get all servers and filter by tag, or use `InstanceMonitor` directly if you have a reference to it.
+
+The example below finds all servers tagged `"lobby"` and picks the one with the most open slots:
+
+```java
+import net.jadedmc.jadedsync.api.JadedSyncAPI;
+import net.jadedmc.jadedsync.api.server.ServerInstance;
+import net.jadedmc.jadedsync.api.server.InstanceStatus;
+
+import java.util.Collection;
+import java.util.Comparator;
+import java.util.Optional;
+import java.util.UUID;
+
+public void sendToLeastPopulatedLobby(final UUID playerUuid) {
+    JadedSyncAPI.getInstancesAsync().thenAccept((Collection<ServerInstance> instances) -> {
+        final Optional<ServerInstance> best = instances.stream()
+            .filter(s -> s.hasTag("lobby"))
+            .filter(s -> s.getStatus() == InstanceStatus.ONLINE)
+            .filter(s -> s.getOpenSlots() > 0)
+            .max(Comparator.comparingInt(ServerInstance::getOpenSlots));
+
+        if (best.isEmpty()) {
+            JadedSyncAPI.sendMessage(playerUuid, "<red>No lobby servers are available right now.");
+            return;
+        }
+
+        JadedSyncAPI.sendToServer(playerUuid, best.get());
+    });
+}
+```
+
+`ServerInstance` exposes the following fields useful for routing decisions:
+
+| Method | Returns | Description |
+|---|---|---|
+| `getName()` | `String` | Server name as registered in the network |
+| `getOnline()` | `int` | Current player count |
+| `getCapacity()` | `int` | Maximum players the server accepts |
+| `getOpenSlots()` | `int` | `capacity - online` |
+| `getStatus()` | `InstanceStatus` | Current status: `ONLINE`, `FULL` (when `online == capacity`), `CLOSED`, `MAINTENANCE`, or `UNRESPONSIVE` (>90s no heartbeat) |
+| `hasTag(String)` | `boolean` | Whether the server carries a given tag |
+| `getTags()` | `Collection<String>` | All tags assigned to the server |
+| `getLastHeartbeat()` | `long` | Epoch ms of the most recent heartbeat |
+
+<Note>
+  A server is marked `UNRESPONSIVE` automatically if it has not sent a heartbeat in the last 90 seconds. Always filter these out before routing players.
+</Note>
+
+---
+
+## Check if a player is online anywhere on the network
+
+Use `JadedSyncAPI.hasPlayerAsync(UUID)` for a lightweight existence check — it only verifies that a key exists in Redis without deserializing the full player object.
+
+```java
+import net.jadedmc.jadedsync.api.JadedSyncAPI;
+import java.util.UUID;
+
+public void checkOnline(final UUID uuid) {
+    JadedSyncAPI.hasPlayerAsync(uuid).thenAccept(isOnline -> {
+        if (isOnline) {
+            System.out.println("Player is online somewhere on the network.");
+        } else {
+            System.out.println("Player is not online.");
+        }
+    });
+}
+```
+
+If you need the player's data as well, use `getPlayerAsync(UUID)` instead — it returns `null` when the player is not in Redis:
+
+```java
+import net.jadedmc.jadedsync.api.JadedSyncAPI;
+import net.jadedmc.jadedsync.api.player.JadedSyncPlayer;
+import java.util.UUID;
+
+public void showPlayerServer(final UUID uuid) {
+    JadedSyncAPI.getPlayerAsync(uuid).thenAccept((JadedSyncPlayer player) -> {
+        if (player == null) {
+            System.out.println("Player is offline or has never connected.");
+            return;
+        }
+
+        System.out.println(player.getName() + " is on " + player.getServer());
+    });
+}
+```
+
+You can also look up a player by username with `getPlayerAsync(String username)`, which scans all player keys in Redis:
+
+```java
+JadedSyncAPI.getPlayerAsync("Steve").thenAccept(player -> {
+    if (player != null) {
+        System.out.println("Steve is on " + player.getServer());
+    }
+});
+```
+
+<Tip>
+  Prefer lookup by `UUID` over lookup by username. The username variant calls `getPlayers()` internally — scanning all player keys — while the UUID variant goes directly to a single Redis key.
+</Tip>

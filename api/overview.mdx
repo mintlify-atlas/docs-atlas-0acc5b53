@@ -1,0 +1,62 @@
+---
+title: "API Overview"
+description: "An overview of the JadedSync Developer API for interacting with cross-server data on your Paper/Velocity network."
+---
+
+The JadedSync API gives your plugins access to the same cross-server data that JadedSync manages internally — player sessions, server instances, integration payloads, and network-wide messaging. Everything is exposed through the static `JadedSyncAPI` class, which you can call from anywhere after JadedSync has initialized.
+
+<Note>
+  JadedSync must be installed and properly configured (including a working Redis connection) on every server where you use the API. Methods that read from Redis will fail silently or return `null`/empty results if the plugin is not running.
+</Note>
+
+## What you can do
+
+- **Read player data** — look up any player on the network by UUID or username, either from the local in-memory cache or directly from Redis.
+- **Query server instances** — enumerate all servers on the network, filter by tag, inspect player counts, addresses, versions, and statuses.
+- **Send messages** — deliver MiniMessage/Legacy chat messages to one or many players from any server, routed through Redis pub/sub.
+- **Transfer players** — send one or more players to a specific server, or summon them to the current server.
+- **Register integrations** — attach custom JSON payloads to players and servers, and publish/receive messages across the network with the `Integration` API.
+
+## Maven artifact
+
+JadedSync is distributed through JitPack. Add the dependency to your `pom.xml` with `provided` scope — the plugin JAR is already on the server at runtime.
+
+```xml
+<repositories>
+    <repository>
+        <id>jitpack.io</id>
+        <url>https://jitpack.io</url>
+    </repository>
+</repositories>
+
+<dependencies>
+    <dependency>
+        <groupId>com.github.JadedMC.JadedSync</groupId>
+        <artifactId>bukkit</artifactId>
+        <version>VERSION</version>
+        <scope>provided</scope>
+    </dependency>
+</dependencies>
+```
+
+Replace `VERSION` with the tag or commit hash you want to target. See [Maven Setup](/api/maven-setup) for Gradle equivalents and `plugin.yml` configuration.
+
+## API pages
+
+<CardGroup cols={2}>
+  <Card title="Maven Setup" icon="box" href="/api/maven-setup">
+    Add JadedSync as a Maven or Gradle dependency and configure your plugin.yml.
+  </Card>
+  <Card title="JadedSyncAPI" icon="code" href="/api/jadedsync-api">
+    Complete reference for every static method on the JadedSyncAPI class.
+  </Card>
+  <Card title="Integration" icon="plug" href="/api/integration">
+    Attach custom data to players and servers and communicate across the network.
+  </Card>
+  <Card title="JadedSyncPlayer" icon="user" href="/api/player">
+    Read player session data, skin textures, server location, and integration payloads.
+  </Card>
+  <Card title="ServerInstance" icon="server" href="/api/server-instance">
+    Inspect remote server snapshots including status, tags, player lists, and uptime.
+  </Card>
+</CardGroup>

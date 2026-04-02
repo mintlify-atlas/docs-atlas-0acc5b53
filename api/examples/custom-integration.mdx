@@ -1,0 +1,275 @@
+---
+title: "Custom integration"
+description: "Build a full JadedSync integration to sync player data across your network, using a Coins plugin as a worked example."
+---
+
+This guide walks you through building a complete JadedSync integration from scratch. The example syncs each player's coin balance so every server on your network can read it — but the same pattern applies to any per-player data your plugin manages.
+
+## How integrations work
+
+When you register an integration, JadedSync calls it in two situations:
+
+- **On player join** — `getPlayerIntegration` is called and the result is written into the player's Redis blob.
+- **On every heartbeat** (every 5 seconds) — `getServerIntegration` is called and written into the server's Redis blob.
+
+Any server on the network can then read that data from a `JadedSyncPlayer` or `ServerInstance` object without making additional database calls.
+
+---
+
+<Steps>
+  <Step title="Create the integration class">
+    Extend `Integration` and pass a unique lowercase ID to `super()`. This ID is the key used to look up data later.
+
+    ```java
+    import net.jadedmc.jadedsync.api.integration.Integration;
+    import net.jadedmc.jadedsync.api.player.JadedSyncPlayer;
+    import net.jadedmc.jadedsync.api.server.CurrentInstance;
+    import org.jetbrains.annotations.NotNull;
+
+    public class CoinsIntegration extends Integration {
+
+        private final CoinsPlugin coinsPlugin;
+
+        public CoinsIntegration(final CoinsPlugin coinsPlugin) {
+            super("coins");
+            this.coinsPlugin = coinsPlugin;
+        }
+    }
+    ```
+
+    <Note>
+      The ID you pass to `super()` must be unique across all integrations registered on the network. Use your plugin name in lowercase to avoid collisions.
+    </Note>
+  </Step>
+
+  <Step title="Implement getPlayerIntegration">
+    Return a JSON string containing the data you want stored for each player. JadedSync stores this string verbatim in Redis, so it must be valid JSON.
+
+    ```java
+    @Override
+    public String getPlayerIntegration(@NotNull final JadedSyncPlayer player) {
+        final int balance = coinsPlugin.getBalance(player.getUniqueId());
+        return "{\"coins\": " + balance + "}";
+    }
+    ```
+
+    This method is called on the server where the player is currently online. If the player is not online on this server, `coinsPlugin.getBalance` may not have local data — see the next step for how to handle that.
+
+    <Tip>
+      For more complex data shapes, use a JSON library like Gson or the `org.bson.Document` class already on the classpath to build the JSON string safely instead of concatenating strings.
+    </Tip>
+  </Step>
+
+  <Step title="Implement getServerIntegration">
+    Return a JSON string for any server-level data your integration wants to publish. If your integration has no server-level data, return an empty string — JadedSync skips empty strings when building the heartbeat document.
+
+    ```java
+    @Override
+    public String getServerIntegration(@NotNull final CurrentInstance serverInstance) {
+        // No server-level data for the Coins integration.
+        return "";
+    }
+    ```
+
+    If you did want to publish server-level data — for example, the total coins awarded on this server since startup — you would return a JSON object here:
+
+    ```java
+    @Override
+    public String getServerIntegration(@NotNull final CurrentInstance serverInstance) {
+        final long totalAwarded = coinsPlugin.getTotalAwarded();
+        return "{\"totalAwarded\": " + totalAwarded + "}";
+    }
+    ```
+  </Step>
+
+  <Step title="Override onPlayerJoin to sync on arrival">
+    When a player joins a new server, their Redis blob already contains the balance last written by the previous server. Override `onPlayerJoin` if you need to push your local data immediately on join — for example, to overwrite a stale value with the authoritative balance from your database.
+
+    ```java
+    @Override
+    public void onPlayerJoin(@NotNull final JadedSyncPlayer player) {
+        // Load the authoritative balance from your local database, then push it.
+        coinsPlugin.loadBalanceAsync(player.getUniqueId()).thenAccept(balance -> {
+            // After loading, tell JadedSync to re-read and re-sync all integrations
+            // for this player so the updated value is broadcast to all servers.
+            net.jadedmc.jadedsync.api.JadedSyncAPI.updatePlayerIntegrations(player.toPlayer());
+        });
+    }
+    ```
+
+    <Note>
+      `onPlayerJoin` is called asynchronously. Avoid blocking operations inside it — use `CompletableFuture` or your plugin's own async mechanisms.
+    </Note>
+  </Step>
+
+  <Step title="Override onMessageReceive to handle cross-server events">
+    Use `onMessageReceive` to react to messages published by other servers. This is how you propagate live events — such as a balance change — without waiting for the next heartbeat.
+
+    The message string arrives exactly as it was passed to `publish()`, so define a simple protocol your integration owns.
+
+    ```java
+    @Override
+    public void onMessageReceive(@NotNull final String message) {
+        // Protocol: "balance_update:<uuid>:<newBalance>"
+        if (!message.startsWith("balance_update:")) {
+            return;
+        }
+
+        final String[] parts = message.split(":");
+        if (parts.length != 3) {
+            return;
+        }
+
+        final java.util.UUID uuid = java.util.UUID.fromString(parts[1]);
+        final int newBalance = Integer.parseInt(parts[2]);
+
+        // Update the local in-memory cache so displays are immediately accurate.
+        coinsPlugin.updateCachedBalance(uuid, newBalance);
+    }
+    ```
+  </Step>
+
+  <Step title="Publish balance updates to the network">
+    Call `publish(String message)` whenever you need to notify all other servers of a change. JadedSync routes the message through Redis pub/sub to every registered instance of this integration.
+
+    ```java
+    public void awardCoins(final java.util.UUID playerUuid, final int amount) {
+        final int newBalance = coinsPlugin.addCoins(playerUuid, amount);
+
+        // Notify all other servers immediately.
+        publish("balance_update:" + playerUuid + ":" + newBalance);
+    }
+    ```
+
+    `publish` is a `final` method on `Integration` — you call it directly from anywhere inside your integration class. The full message sent over Redis is `integration coins balance_update:<uuid>:<amount>`, but JadedSync strips the prefix before passing the string to `onMessageReceive`.
+  </Step>
+
+  <Step title="Register the integration">
+    Register your integration during your plugin's `onEnable`, after JadedSync has finished loading.
+
+    ```java
+    @Override
+    public void onEnable() {
+        // Ensure JadedSync is present before registering.
+        if (getServer().getPluginManager().isPluginEnabled("JadedSync")) {
+            JadedSyncAPI.registerIntegration(new CoinsIntegration(this));
+        }
+    }
+    ```
+
+    <Warning>
+      Register only once per server startup. Calling `registerIntegration` a second time with the same ID will overwrite the first registration.
+    </Warning>
+  </Step>
+
+  <Step title="Read integration data from a player">
+    From any server on the network, call `getIntegration(String id)` on a `JadedSyncPlayer` to retrieve the raw JSON string. Parse it to extract the fields you need.
+
+    ```java
+    JadedSyncAPI.getPlayerAsync(playerUuid).thenAccept(jadedSyncPlayer -> {
+        if (jadedSyncPlayer == null) {
+            return; // Player not found in Redis.
+        }
+
+        final String json = jadedSyncPlayer.getIntegration("coins");
+        // json == "{\"coins\": 1500}"
+
+        final org.bson.Document doc = org.bson.Document.parse(json);
+        final int coins = doc.getInteger("coins", 0);
+
+        // Use the balance — e.g., display it in a GUI.
+        getServer().getScheduler().runTask(this, () -> {
+            player.sendMessage("Your balance on any server: " + coins + " coins");
+        });
+    });
+    ```
+
+    `getIntegration` returns `"{}"` (an empty JSON object) when no data has been stored for that integration yet, so `Document.parse` is always safe to call on the result.
+  </Step>
+
+  <Step title="Read integration data from a server instance">
+    If your integration stores server-level data via `getServerIntegration`, you can read it from any `ServerInstance` in exactly the same way.
+
+    ```java
+    JadedSyncAPI.getInstancesAsync().thenAccept(instances -> {
+        for (final net.jadedmc.jadedsync.api.server.ServerInstance instance : instances) {
+            final String json = instance.getIntegration("coins");
+
+            if (json.isEmpty()) {
+                continue; // This server has no coins integration data.
+            }
+
+            final org.bson.Document doc = org.bson.Document.parse(json);
+            final long totalAwarded = doc.getLong("totalAwarded");
+
+            System.out.println(instance.getName() + " awarded " + totalAwarded + " coins total.");
+        }
+    });
+    ```
+  </Step>
+</Steps>
+
+---
+
+## Complete CoinsIntegration class
+
+Here is the full class combining all of the steps above:
+
+```java
+import net.jadedmc.jadedsync.api.JadedSyncAPI;
+import net.jadedmc.jadedsync.api.integration.Integration;
+import net.jadedmc.jadedsync.api.player.JadedSyncPlayer;
+import net.jadedmc.jadedsync.api.server.CurrentInstance;
+import org.jetbrains.annotations.NotNull;
+
+import java.util.UUID;
+
+public class CoinsIntegration extends Integration {
+
+    private final CoinsPlugin coinsPlugin;
+
+    public CoinsIntegration(final CoinsPlugin coinsPlugin) {
+        super("coins");
+        this.coinsPlugin = coinsPlugin;
+    }
+
+    @Override
+    public String getPlayerIntegration(@NotNull final JadedSyncPlayer player) {
+        final int balance = coinsPlugin.getBalance(player.getUniqueId());
+        return "{\"coins\": " + balance + "}";
+    }
+
+    @Override
+    public String getServerIntegration(@NotNull final CurrentInstance serverInstance) {
+        return "";
+    }
+
+    @Override
+    public void onPlayerJoin(@NotNull final JadedSyncPlayer player) {
+        coinsPlugin.loadBalanceAsync(player.getUniqueId()).thenAccept(balance -> {
+            JadedSyncAPI.updatePlayerIntegrations(player.toPlayer());
+        });
+    }
+
+    @Override
+    public void onMessageReceive(@NotNull final String message) {
+        if (!message.startsWith("balance_update:")) {
+            return;
+        }
+
+        final String[] parts = message.split(":");
+        if (parts.length != 3) {
+            return;
+        }
+
+        final UUID uuid = UUID.fromString(parts[1]);
+        final int newBalance = Integer.parseInt(parts[2]);
+        coinsPlugin.updateCachedBalance(uuid, newBalance);
+    }
+
+    public void awardCoins(final UUID playerUuid, final int amount) {
+        final int newBalance = coinsPlugin.addCoins(playerUuid, amount);
+        publish("balance_update:" + playerUuid + ":" + newBalance);
+    }
+}
+```

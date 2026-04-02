@@ -1,0 +1,189 @@
+---
+title: "JadedSyncPlayer"
+description: "Reference for JadedSyncPlayer — the object representing a player's synced network session, backed by Redis."
+---
+
+`JadedSyncPlayer` represents a player who is currently on the network or who has logged in at least once since JadedSync started tracking them. Every player's data is serialized to JSON and stored in Redis under the key `jadedsync:players:<uuid>`. You retrieve a `JadedSyncPlayer` through `JadedSyncAPI` rather than constructing one directly.
+
+## How players are created and loaded
+
+When a player joins any Paper server on your network, JadedSync's `PlayerJoinEvent` listener either creates a fresh `JadedSyncPlayer` (serializing their UUID, name, skin, current server, and integration payloads) or loads an existing record from Redis. The object is then kept in an in-memory cache for the duration of the player's session on that server.
+
+Use `JadedSyncAPI.getPlayer(UUID)` or `JadedSyncAPI.getPlayerAsync(UUID)` to retrieve a player from any server.
+
+---
+
+## Getters
+
+### `getUniqueId()`
+
+```java
+public UUID getUniqueId()
+```
+
+Returns the player's UUID.
+
+---
+
+### `getName()`
+
+```java
+public String getName()
+```
+
+Returns the player's username as it was recorded when they last joined the network.
+
+---
+
+### `getSkin()`
+
+```java
+public String getSkin()
+```
+
+Returns the base64-encoded skin texture string (the `textures` profile property value). Useful for rendering player heads or skin previews cross-server without an additional Mojang API call.
+
+Returns an empty string if the skin could not be read at join time.
+
+---
+
+### `getJoinedTime()`
+
+```java
+public long getJoinedTime()
+```
+
+Returns the Unix timestamp in milliseconds (`System.currentTimeMillis()`) at which the player joined the network during this session. Resets each time a new `JadedSyncPlayer` object is created for them (i.e., every login).
+
+---
+
+### `getServer()`
+
+```java
+public String getServer()
+```
+
+Returns the name of the server the player was on when their `JadedSyncPlayer` was last written to Redis. This is the server-name string set in your JadedSync `config.yml` (or resolved from CloudNet).
+
+<Note>
+  Because this value comes from the Redis snapshot, it reflects the server at the time of the last `syncData()` write — not necessarily the player's real-time location. For real-time location on the local server, use `toPlayer()` and check `player.getWorld()` or similar Bukkit APIs.
+</Note>
+
+---
+
+### `getIntegration(String integration)`
+
+```java
+public String getIntegration(@NotNull final String integration)
+```
+
+Returns the JSON string stored for the given integration ID on this player. Returns `"{}"` if the integration has no data stored.
+
+<ParamField body="integration" type="String" required>
+  The ID of the integration to retrieve, e.g. `"luckperms"`.
+</ParamField>
+
+```java
+String json = syncPlayer.getIntegration("luckperms");
+// json = {"rank": "admin"}
+```
+
+---
+
+## Methods
+
+### `syncData()`
+
+```java
+public void syncData()
+```
+
+Serializes the current state of this `JadedSyncPlayer` to JSON and writes it to Redis asynchronously (`jadedsync:players:<uuid>`). Call this after modifying integration data or whenever you want other servers to see the latest snapshot.
+
+JadedSync calls this automatically during the player join flow and after `updateIntegrations()` is invoked via `JadedSyncAPI.updatePlayerIntegrations(Player)`.
+
+---
+
+### `updateIntegrations()`
+
+```java
+public void updateIntegrations()
+```
+
+Calls `getPlayerIntegration(this)` on every registered `Integration` and updates the local in-memory map. Does **not** write to Redis — call `syncData()` afterwards if you want the changes persisted.
+
+---
+
+### `updateIntegration(String integration)`
+
+```java
+public void updateIntegration(@NotNull final String integration)
+```
+
+Refreshes the cached data for a single integration by ID. Does nothing if no integration with that ID is registered.
+
+<ParamField body="integration" type="String" required>
+  The ID of the integration to refresh.
+</ParamField>
+
+---
+
+### `deleteIntegration(String integration)`
+
+```java
+public void deleteIntegration(@NotNull final String integration)
+```
+
+Removes the stored JSON payload for the given integration from the local in-memory map. The data will be absent from the next `syncData()` write.
+
+<ParamField body="integration" type="String" required>
+  The ID of the integration to remove.
+</ParamField>
+
+---
+
+### `toPlayer()`
+
+```java
+public Player toPlayer()
+```
+
+Returns the Bukkit `Player` object this `JadedSyncPlayer` corresponds to, or `null` if the player is not currently online on this specific server. Use this when you need to perform server-local operations like sending packets or running commands.
+
+```java
+Player bukkit = syncPlayer.toPlayer();
+if (bukkit != null) {
+    bukkit.sendMessage("You are on this server!");
+}
+```
+
+---
+
+### `toJson()`
+
+```java
+public String toJson()
+```
+
+Serializes the player to a JSON string in the same format that is stored in Redis. Fields included: `uuid`, `name`, `skin`, `joinedTime`, `server`, and an `integrations` sub-document keyed by integration ID.
+
+---
+
+## Usage example
+
+```java
+// Look up a player on the network asynchronously
+JadedSyncAPI.getPlayerAsync(targetUUID).thenAccept(syncPlayer -> {
+    if (syncPlayer == null) {
+        sender.sendMessage("Player not found.");
+        return;
+    }
+
+    String rank = "unknown";
+    String json = syncPlayer.getIntegration("luckperms");
+    // parse the json to get rank...
+
+    sender.sendMessage(syncPlayer.getName() + " is on " + syncPlayer.getServer()
+        + " with rank " + rank);
+});
+```

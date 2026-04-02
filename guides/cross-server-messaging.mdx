@@ -1,0 +1,164 @@
+---
+title: "Cross-server messaging"
+description: "Send chat messages, transfer players between servers, and summon players to the current server using the JadedSyncAPI."
+---
+
+JadedSync exposes three high-level operations for communicating across your network: delivering chat messages, moving players to a specific server, and pulling players to the current server. All three work by publishing to the shared `"jadedsync"` Redis pub/sub channel.
+
+## Sending messages to players
+
+`JadedSyncAPI.sendMessage()` delivers a chat message to one or more players anywhere on the network. Messages support both MiniMessage and legacy formatting codes.
+
+### Single player
+
+```java
+// By UUID
+JadedSyncAPI.sendMessage(player.getUniqueId(), "<green>Your reward has been applied!");
+
+// By OfflinePlayer
+JadedSyncAPI.sendMessage(offlinePlayer, "<yellow>A staff member has approved your request.");
+
+// By JadedSyncPlayer
+JadedSyncAPI.getPlayerAsync(uuid).thenAccept(syncPlayer -> {
+    if (syncPlayer != null) {
+        JadedSyncAPI.sendMessage(syncPlayer, "<red>You have been flagged for review.");
+    }
+});
+```
+
+### Multiple players
+
+```java
+Collection<UUID> recipients = Set.of(uuid1, uuid2, uuid3);
+JadedSyncAPI.sendMessage(recipients, "<aqua>The event is starting in 30 seconds!");
+```
+
+### How it works internally
+
+`sendMessage()` publishes a `message` event to the `jadedsync` channel:
+
+```
+message <uuid1>,<uuid2> <text>
+```
+
+Every Bukkit server receives this message. Each server iterates the UUID list and delivers the message only to players currently online on that server using `ChatUtils.chat(uuid, message)`. Servers that do not hold any of the listed players do nothing.
+
+<Tip>
+  You can pass a comma-separated UUID string directly to the `String` overload when building the recipient list dynamically:
+
+  ```java
+  JadedSyncAPI.sendMessage("uuid-1,uuid-2,uuid-3", "<gold>Network announcement!");
+  ```
+</Tip>
+
+## Transferring players to a server
+
+`JadedSyncAPI.sendToServer()` moves one or more players to any registered server. You can target by server name string or by a `ServerInstance` object.
+
+```java
+// By UUID and server name
+JadedSyncAPI.sendToServer(player.getUniqueId(), "lobby-1");
+
+// By OfflinePlayer and ServerInstance
+JadedSyncAPI.getInstancesAsync().thenAccept(instances -> {
+    instances.stream()
+        .filter(s -> s.hasTag("lobby") && s.getStatus() == InstanceStatus.ONLINE)
+        .findFirst()
+        .ifPresent(lobby -> JadedSyncAPI.sendToServer(offlinePlayer, lobby));
+});
+
+// By JadedSyncPlayer and server name
+JadedSyncAPI.getPlayerAsync(uuid).thenAccept(syncPlayer -> {
+    if (syncPlayer != null) {
+        JadedSyncAPI.sendToServer(syncPlayer, "event-1");
+    }
+});
+```
+
+### How it works internally
+
+`sendToServer()` publishes a `connect` event:
+
+```
+connect <uuid> <serverName>
+```
+
+Every Bukkit server receives this message. The server currently holding the player sends a BungeeCord plugin channel message instructing Velocity to move the player:
+
+```java
+ByteArrayDataOutput out = ByteStreams.newDataOutput();
+out.writeUTF("Connect");
+out.writeUTF(serverName);
+player.sendPluginMessage(plugin, "BungeeCord", out.toByteArray());
+```
+
+Only the server that actually has the player online can execute this transfer, which is why the message is broadcast to the entire network rather than sent point-to-point.
+
+<Warning>
+  The target server must already be registered with Velocity. If you are routing to a server that was just started, wait for JadedSync to publish `proxy register` (which happens 1 second after the Bukkit plugin loads) before attempting a transfer.
+</Warning>
+
+## Summoning players to the current server
+
+`JadedSyncAPI.summonPlayer()` is a convenience wrapper around `sendToServer()` that always targets the server the calling code is running on.
+
+```java
+// Summon one player
+JadedSyncAPI.summonPlayer(targetPlayer.getUniqueId());
+
+// Summon an OfflinePlayer
+JadedSyncAPI.summonPlayer(offlinePlayer);
+
+// Summon multiple players at once
+Collection<UUID> uuids = matchmakingQueue.pollGroup();
+JadedSyncAPI.summonPlayers(uuids);
+```
+
+`summonPlayer()` resolves the current server name from `CurrentInstance.getName()` and calls `sendToServer()` with that name. Use `summonPlayers()` when teleporting a batch — it iterates the collection and summons each player individually.
+
+## Routing integration messages
+
+If you have registered a custom `Integration`, you can send arbitrary payloads to it from any server:
+
+```java
+plugin.getRedis().publishAsync("jadedsync", "integration my-integration " + jsonPayload);
+```
+
+Every Bukkit server calls `integration.onMessageReceive(payload)` on the registered integration with that ID. Use this for custom cross-server events that do not fit the built-in `message` or `connect` patterns.
+
+## Use case examples
+
+<Tabs>
+  <Tab title="Network-wide broadcast">
+    ```java
+    // Get all online players and send them a message
+    JadedSyncAPI.getPlayersAsync().thenAccept(playerMap -> {
+        Collection<UUID> everyone = playerMap.keySet();
+        JadedSyncAPI.sendMessage(everyone, "<red><bold>Server restarting in 5 minutes!");
+    });
+    ```
+  </Tab>
+  <Tab title="Send player to open server">
+    ```java
+    plugin.getInstanceMonitor().fromTagAsync("minigame")
+        .thenAccept(servers -> {
+            servers.stream()
+                .filter(s -> s.getStatus() == InstanceStatus.ONLINE && s.getOpenSlots() > 0)
+                .findFirst()
+                .ifPresent(s -> {
+                    JadedSyncAPI.sendToServer(player.getUniqueId(), s);
+                    JadedSyncAPI.sendMessage(player.getUniqueId(),
+                        "<green>Sending you to " + s.getName() + "!");
+                });
+        });
+    ```
+  </Tab>
+  <Tab title="Summon team to arena">
+    ```java
+    // Called on the arena server when a match starts
+    List<UUID> team = match.getAllPlayerUuids();
+    JadedSyncAPI.summonPlayers(team);
+    JadedSyncAPI.sendMessage(team, "<gold>Your match is starting — good luck!");
+    ```
+  </Tab>
+</Tabs>

@@ -1,0 +1,187 @@
+---
+title: "How it works"
+description: "A deep-dive into JadedSync's two-plugin architecture, Redis data model, pub/sub message bus, and heartbeat system."
+---
+
+JadedSync connects your Paper game servers and Velocity proxy into a single synchronized network using Redis as the shared data store and message bus. Understanding how the pieces fit together will help you build integrations and debug issues effectively.
+
+## Two-plugin architecture
+
+JadedSync is split across two separate plugins that run concurrently.
+
+<CardGroup cols={2}>
+  <Card title="Bukkit plugin" icon="server">
+    Runs on every Paper game server. Manages the local instance's heartbeat, player session data on join, and handles all inbound pub/sub messages that affect players currently on that server.
+  </Card>
+  <Card title="Velocity plugin" icon="shield">
+    Runs on the Velocity proxy. Dynamically registers and unregisters backend servers, and deletes player session data when a player fully disconnects from the network.
+  </Card>
+</CardGroup>
+
+Both plugins connect independently to the same Redis instance using Jedis connection pools. They share the `"jadedsync"` pub/sub channel and a common key schema.
+
+## Redis key schema
+
+All JadedSync data lives under two key prefixes in Redis.
+
+### Server heartbeat documents
+
+```
+jadedsync:servers:backend:<name>
+```
+
+Each game server writes a JSON document to this key every 5 seconds. The document contains everything the rest of the network needs to know about that server:
+
+```json
+{
+  "serverName": "lobby-1",
+  "status": "ONLINE",
+  "online": 12,
+  "capacity": 100,
+  "heartbeat": 1712000000000,
+  "address": "10.0.0.5",
+  "port": 25565,
+  "startTime": 1711990000000,
+  "majorVersion": 21,
+  "minorVersion": 1,
+  "tags": ["lobby", "hub"],
+  "players": ["uuid-1", "uuid-2"],
+  "integrations": {
+    "my-integration": { ... }
+  }
+}
+```
+
+The `InstanceMonitor` reads all keys matching `jadedsync:servers:backend:*` to build the full list of known servers.
+
+### Player session documents
+
+```
+jadedsync:players:<uuid>
+```
+
+Written when a player joins any game server and deleted when they fully disconnect from the Velocity proxy. Each document carries the player's identity and current location:
+
+```json
+{
+  "uuid": "550e8400-e29b-41d4-a716-446655440000",
+  "name": "Notch",
+  "skin": "<base64 texture value>",
+  "joinedTime": 1712000000000,
+  "server": "lobby-1",
+  "integrations": {
+    "my-integration": { ... }
+  }
+}
+```
+
+## Redis pub/sub channel
+
+All cross-server messaging uses a single channel: `"jadedsync"`. Every Bukkit plugin instance and the Velocity plugin subscribe to this channel on startup and process inbound messages on a dedicated background thread.
+
+### Message format
+
+Messages are space-delimited strings. The first token is always the message type. For example:
+
+```
+connect 550e8400-e29b-41d4-a716-446655440000 lobby-2
+```
+
+### Bukkit-handled messages
+
+The Bukkit subscriber (in `Redis.java`) handles the following message types:
+
+| Message | Format | What it does |
+|---|---|---|
+| `instance close` | `instance close <name>` | Sets `CurrentInstance` status to `CLOSED` on the matching server |
+| `instance open` | `instance open <name>` | Sets `CurrentInstance` status back to `ONLINE` on the matching server |
+| `connect` | `connect <uuids> <server>` | Sends each listed player to `<server>` via the BungeeCord plugin channel |
+| `message` | `message <uuids> <text>` | Delivers the chat message to each listed player if they are on this server |
+| `integration` | `integration <id> <payload>` | Routes the payload to the registered `Integration` with that ID |
+
+For `connect` and `message`, multiple UUIDs are accepted as a comma-separated list with no spaces:
+
+```
+connect uuid-1,uuid-2,uuid-3 minigame-7
+```
+
+#### `connect` — server transfer under the hood
+
+When a Bukkit server receives a `connect` message, it iterates the UUID list and sends a BungeeCord plugin channel message for each player that is currently online on that server:
+
+```java
+ByteArrayDataOutput out = ByteStreams.newDataOutput();
+out.writeUTF("Connect");
+out.writeUTF(serverName);
+player.sendPluginMessage(plugin, "BungeeCord", out.toByteArray());
+```
+
+Only the server currently holding the player can send a BungeeCord transfer message for that player, which is why the `connect` message is broadcast to all servers rather than targeted.
+
+#### `message` — cross-server chat delivery
+
+Similarly, a `message` is broadcast to all servers, but only the server that actually has the player online delivers the chat message:
+
+```java
+ChatUtils.chat(uuid, message); // no-op if player is not local
+```
+
+### Velocity-handled messages
+
+The Velocity subscriber ignores all messages that do not start with `proxy`:
+
+| Message | Format | What it does |
+|---|---|---|
+| `proxy register` | `proxy register <name>` | Reads `jadedsync:servers:backend:<name>` and calls `ProxyServer.registerServer()` |
+| `proxy remove` | `proxy remove <name>` | Reads `jadedsync:servers:backend:<name>` and calls `ProxyServer.unregisterServer()` |
+
+## Heartbeat system
+
+Every game server runs a repeating task that fires every **5 seconds** (100 ticks):
+
+```java
+plugin.getServer().getScheduler().runTaskTimer(plugin, currentInstance::heartbeat, 0, 5 * 20);
+```
+
+The `heartbeat()` method assembles the current server document and writes it asynchronously to `jadedsync:servers:backend:<name>`. If a server stops heartbeating, `ServerInstance` automatically marks it as `UNRESPONSIVE` after **90 seconds** of silence:
+
+```java
+if (System.currentTimeMillis() - lastHeartbeat > 90000) {
+    this.status = InstanceStatus.UNRESPONSIVE;
+}
+```
+
+## Server auto-registration with Velocity
+
+One second after the Bukkit plugin starts (20 ticks), the server publishes a `proxy register` message to Velocity:
+
+```java
+plugin.getServer().getScheduler().runTaskLater(plugin,
+    () -> plugin.getRedis().publishAsync("jadedsync", "proxy register " + name),
+    20
+);
+```
+
+The delay ensures the first heartbeat document has already been written to Redis before Velocity tries to read it. Velocity reads the address and port from that document and calls `registerServer()` dynamically, so no static server list entry is required in `velocity.toml`.
+
+## Player session lifecycle
+
+<Steps>
+  <Step title="Player joins a game server">
+    The Bukkit `PlayerJoinListener` creates a `JadedSyncPlayer` from the live `Player` object, capturing their UUID, name, base64 skin texture, join timestamp, and current server name. The session document is written asynchronously to `jadedsync:players:<uuid>`.
+  </Step>
+  <Step title="Player moves between servers">
+    The player's document stays in Redis. The server name field reflects the server they joined on. Integration data can be updated and re-synced at any time using `JadedSyncPlayer.syncData()`.
+  </Step>
+  <Step title="Player disconnects from the proxy">
+    The Velocity `DisconnectListener` fires when the player fully leaves the network and deletes `jadedsync:players:<uuid>`:
+    ```java
+    plugin.getRedis().del("jadedsync:players:" + player.getUniqueId().toString());
+    ```
+    This is the only place session data is deleted, ensuring a player switching between game servers never loses their session mid-transfer.
+  </Step>
+</Steps>
+
+<Note>
+  Player session data is only written by the Bukkit plugin and only deleted by the Velocity plugin. A player transferring between game servers is never without a session document in Redis.
+</Note>

@@ -1,0 +1,190 @@
+---
+title: "Integration"
+description: "Attach custom JSON data to players and servers and send or receive messages across the network using the Integration API."
+---
+
+An `Integration` is how your plugin hooks into JadedSync's synchronization cycle. When JadedSync writes a player or server snapshot to Redis, it calls every registered integration and embeds the returned JSON into the snapshot. Other servers that read the snapshot later can retrieve that JSON blob without ever touching your plugin directly.
+
+Integrations also give you a lightweight cross-server messaging channel via Redis pub/sub, scoped to your integration's ID.
+
+## Creating an integration
+
+Extend the abstract `Integration` class and provide an ID string. The ID must be unique across all plugins that register integrations on your network.
+
+```java
+import net.jadedmc.jadedsync.api.integration.Integration;
+import net.jadedmc.jadedsync.api.player.JadedSyncPlayer;
+import net.jadedmc.jadedsync.api.server.CurrentInstance;
+
+public class MyPluginIntegration extends Integration {
+
+    public MyPluginIntegration() {
+        super("myplugin"); // unique ID
+    }
+
+    @Override
+    public String getPlayerIntegration(@NotNull final JadedSyncPlayer player) {
+        // Return a JSON string to embed on the player's Redis record.
+        // Return "{}" or "" if you have nothing to store.
+        String rank = MyPlugin.getRank(player.getUniqueId());
+        return "{\"rank\": \"" + rank + "\"}";
+    }
+
+    @Override
+    public String getServerIntegration(@NotNull final CurrentInstance serverInstance) {
+        // Return a JSON string to embed on this server's Redis heartbeat.
+        return "{\"mode\": \"survival\"}";
+    }
+}
+```
+
+## Abstract methods
+
+Both abstract methods must be implemented. They are called on every heartbeat cycle (every 5 seconds) as well as immediately when a player joins.
+
+### `getPlayerIntegration(JadedSyncPlayer player)`
+
+```java
+public abstract String getPlayerIntegration(@NotNull final JadedSyncPlayer player)
+```
+
+Return a JSON string that JadedSync embeds into the player's Redis record under your integration's ID. Other servers can later retrieve it with `jadedSyncPlayer.getIntegration("myplugin")`.
+
+Return `"{}"` if you have no data to store for a particular player. Returning `null` or an empty string skips persistence for that player.
+
+<ParamField body="player" type="JadedSyncPlayer" required>
+  The player whose data you are producing. Use `player.getUniqueId()` to look up data in your own systems.
+</ParamField>
+
+---
+
+### `getServerIntegration(CurrentInstance serverInstance)`
+
+```java
+public abstract String getServerIntegration(@NotNull final CurrentInstance serverInstance)
+```
+
+Return a JSON string that JadedSync embeds into this server's Redis heartbeat record under your integration's ID. Proxy-side code (or other Paper servers) can later read it via `serverInstance.getIntegration("myplugin")`.
+
+Return `""` or `"{}"` if your integration has nothing to store at the server level.
+
+<ParamField body="serverInstance" type="CurrentInstance" required>
+  The running server's own instance. Use it to access player counts, tags, or server state when computing the JSON.
+</ParamField>
+
+---
+
+## Optional override methods
+
+### `onPlayerJoin(JadedSyncPlayer player)`
+
+```java
+public void onPlayerJoin(@NotNull final JadedSyncPlayer player)
+```
+
+Called by JadedSync when a player joins the local server, after their `JadedSyncPlayer` object has been fully constructed. Override this if you need to react to a player's arrival — for example, to apply a stored rank from the integration payload.
+
+```java
+@Override
+public void onPlayerJoin(@NotNull final JadedSyncPlayer player) {
+    String json = player.getIntegration("myplugin");
+    // parse json and apply rank/data to the Bukkit player
+}
+```
+
+---
+
+### `onMessageReceive(String message)`
+
+```java
+public void onMessageReceive(@NotNull final String message)
+```
+
+Called when any server on the network publishes a message via `publish(String)` on this integration. The `message` argument is the payload you passed to `publish` — JadedSync strips the routing prefix before delivering it here.
+
+```java
+@Override
+public void onMessageReceive(@NotNull final String message) {
+    // message = exactly what was passed to publish()
+    Bukkit.getLogger().info("Received integration message: " + message);
+}
+```
+
+---
+
+## Helper method
+
+### `publish(String message)`
+
+```java
+public final void publish(@NotNull final String message)
+```
+
+Publishes an event to the `jadedsync` Redis channel. The message is prefixed with `integration <id> ` before publishing, so JadedSync can route it back to the correct integration's `onMessageReceive` on every listening server.
+
+```java
+// On server A — notify all servers that a ban happened
+myIntegration.publish("ban " + playerUUID);
+
+// On server B (and A) — onMessageReceive is called with "ban <uuid>"
+```
+
+This method is `final` — you cannot override it.
+
+---
+
+## Registering your integration
+
+Call `JadedSyncAPI.registerIntegration(integration)` during your plugin's `onEnable`, before any players join:
+
+```java
+@Override
+public void onEnable() {
+    JadedSyncAPI.registerIntegration(new MyPluginIntegration());
+}
+```
+
+You can verify registration succeeded:
+
+```java
+boolean registered = JadedSyncAPI.hasIntegration("myplugin");
+```
+
+---
+
+## Real example: LuckPerms integration
+
+The following is the actual LuckPerms integration that ships with JadedSync. It stores each player's primary LuckPerms group as a JSON blob, making it available on all servers that read the player's Redis record.
+
+```java
+public class LuckPermsIntegration extends Integration {
+
+    public LuckPermsIntegration() {
+        super("luckperms");
+    }
+
+    @Override
+    public String getPlayerIntegration(@NotNull final JadedSyncPlayer player) {
+        return "{\"rank\": \""
+            + LuckPermsProvider.get()
+                .getUserManager()
+                .getUser(player.getUniqueId())
+                .getPrimaryGroup()
+            + "\"}";
+    }
+
+    @Override
+    public String getServerIntegration(@NotNull final CurrentInstance currentInstance) {
+        return "";
+    }
+}
+```
+
+Any other server can read this with:
+
+```java
+JadedSyncAPI.getPlayerAsync(uuid).thenAccept(syncPlayer -> {
+    String json = syncPlayer.getIntegration("luckperms");
+    // json = {"rank": "admin"}
+});
+```

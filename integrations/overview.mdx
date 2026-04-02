@@ -1,0 +1,76 @@
+---
+title: "Integrations overview"
+description: "JadedSync detects supported plugins at startup and automatically extends player and server data with integration-specific fields."
+---
+
+Integrations are plugins that hook into JadedSync to store additional data alongside each player or server instance. When an integration is active, JadedSync calls it on every heartbeat and player join, serializes the result as JSON, and syncs it to Redis so every backend in the network can read it.
+
+JadedSync ships three built-in integrations. Each one is detected automatically — no configuration is required.
+
+## How detection works
+
+During startup, `HookManager` checks whether each supported plugin is loaded using the Bukkit plugin manager:
+
+```java
+if (plugin.getServer().getPluginManager().isPluginEnabled("LuckPerms")) {
+    plugin.getIntegrationManager().registerIntegration(new LuckPermsIntegration());
+}
+
+if (plugin.getServer().getPluginManager().isPluginEnabled("PlaceholderAPI")) {
+    new Placeholders(plugin).register();
+}
+```
+
+CloudNet is handled separately inside `CurrentInstance` — when `CloudNet-Bridge` is present the server name is sourced from `WrapperConfiguration` instead of `config.yml`.
+
+## Built-in integrations
+
+<CardGroup cols={3}>
+  <Card title="LuckPerms" icon="shield-check" href="/integrations/luckperms">
+    Stores each player's primary LuckPerms group in their synced data blob so any backend can read their rank.
+  </Card>
+  <Card title="PlaceholderAPI" icon="tag" href="/integrations/placeholderapi">
+    Exposes network-wide placeholders like total player count and current server name to any PAPI-compatible plugin.
+  </Card>
+  <Card title="CloudNet" icon="cloud" href="/integrations/cloudnet">
+    Reads the server name directly from CloudNet's wrapper configuration instead of `config.yml`.
+  </Card>
+</CardGroup>
+
+## Custom integrations
+
+You can write your own integration using the developer API. Extend the `Integration` abstract class, give it a unique ID, and register it with the `IntegrationManager`.
+
+```java
+public class MyIntegration extends Integration {
+
+    public MyIntegration() {
+        super("myplugin");
+    }
+
+    @Override
+    public String getPlayerIntegration(JadedSyncPlayer player) {
+        // Return a JSON string with any data you want to store per player.
+        return "{\"someField\": \"someValue\"}";
+    }
+
+    @Override
+    public String getServerIntegration(CurrentInstance serverInstance) {
+        // Return a JSON string with any data you want to store per server.
+        // Return an empty string if you have no server-level data.
+        return "";
+    }
+}
+```
+
+Then register it after JadedSync loads:
+
+```java
+JadedSyncAPI.registerIntegration(new MyIntegration());
+```
+
+Once registered, JadedSync calls `getPlayerIntegration` on every player join and `getServerIntegration` on every heartbeat. The returned JSON is stored in Redis under the integration's ID and is readable from any server on the network.
+
+<Note>
+  See the [Integration API reference](/api/integration) for the full list of methods, including `onPlayerJoin`, `onMessageReceive`, and `publish` for Redis pub/sub messaging between integrations.
+</Note>

@@ -1,0 +1,105 @@
+---
+title: "Installation"
+description: "Download and install the JadedSync Bukkit and Velocity plugins on your Minecraft network."
+---
+
+JadedSync ships as two separate plugin JARs — one for your Paper backend servers and one for your Velocity proxy. Both are required for a fully functional installation.
+
+## Prerequisites
+
+Before installing JadedSync, make sure your environment meets the following requirements:
+
+- **Paper 1.20.4 or later** on each game server (Spigot is not supported)
+- **Velocity** proxy (any recent version)
+- **Redis server** accessible from all your game servers and your proxy
+- **Java 17 or later** on all servers
+
+<Note>
+  JadedSync uses the Paper API and will not load on Spigot or CraftBukkit servers.
+</Note>
+
+## Download JadedSync
+
+JadedSync is distributed via [JitPack](https://jitpack.io/#JadedMC/JadedSync). You can download the compiled JARs directly from the JitPack release page, or pull them as a Maven dependency if you are building from source.
+
+### Download the JARs directly
+
+1. Go to [https://jitpack.io/#JadedMC/JadedSync](https://jitpack.io/#JadedMC/JadedSync)
+2. Enter the commit hash or version tag you want to use
+3. Click **Get it** to trigger a build
+4. Download the **bukkit** artifact for your Paper servers and the **velocity** artifact for your proxy
+
+### Maven dependency (for developers)
+
+If you are building a plugin that depends on JadedSync, add the following to your `pom.xml`:
+
+```xml pom.xml — repository
+<repository>
+    <id>jitpack.io</id>
+    <url>https://jitpack.io</url>
+</repository>
+```
+
+```xml pom.xml — dependency
+<dependency>
+    <groupId>com.github.JadedMC.JadedSync</groupId>
+    <artifactId>bukkit</artifactId>
+    <version>{VERSION}</version>
+</dependency>
+```
+
+Replace `{VERSION}` with the commit hash or tag you want to target.
+
+## Install on Paper servers
+
+<Steps>
+  <Step title="Copy the Bukkit JAR">
+    Place the `bukkit-*.jar` file into the `plugins/` folder of each Paper server that should participate in the network.
+  </Step>
+  <Step title="Start the server once">
+    Start (or restart) the server. JadedSync will generate a default `config.yml` inside `plugins/JadedSync/`. The server will load with Redis disabled until you complete the configuration step.
+  </Step>
+  <Step title="Verify the plugin loaded">
+    Check the server console for a JadedSync startup message. You can also run `/jadedsync` (or its alias `/js`) to confirm the plugin is active. The command requires the `jadedsync.admin` permission.
+  </Step>
+</Steps>
+
+<Warning>
+  JadedSync will not connect to Redis or begin syncing data until you set `Redis.set: true` in `config.yml`. See the [Configuration guide](/configuration) for full details.
+</Warning>
+
+## Install on the Velocity proxy
+
+<Steps>
+  <Step title="Copy the Velocity JAR">
+    Place the `velocity-*.jar` file into the `plugins/` folder of your Velocity proxy.
+  </Step>
+  <Step title="Restart the proxy">
+    Restart Velocity. JadedSync will generate a default `config.yml` inside `plugins/jadedsync/` on the proxy.
+  </Step>
+  <Step title="Configure Redis on the proxy">
+    Edit `plugins/jadedsync/config.yml` on the proxy to point to the same Redis instance used by your backend servers. The proxy plugin does not have a `Redis.set` flag — it connects as soon as the host and port are provided.
+  </Step>
+  <Step title="Verify the plugin loaded">
+    Check the Velocity console for a JadedSync startup message after restart.
+  </Step>
+</Steps>
+
+## Soft dependencies
+
+The Bukkit plugin has two optional integrations that activate automatically if the corresponding plugin is present:
+
+| Plugin | Effect when installed |
+|---|---|
+| **CloudNet-Bridge** | The server name is read from CloudNet's task/service name instead of the `Server.name` value in `config.yml`. This is recommended if you manage your network with CloudNet. |
+| **PlaceholderAPI** | JadedSync registers placeholders that expose network-wide data (player counts, server status, etc.) to any other plugin that uses PlaceholderAPI. |
+
+Neither plugin is required. JadedSync works fully without them.
+
+## Next step
+
+Once both JARs are installed and the plugins have loaded, configure each server's `config.yml` to connect to Redis.
+
+<Card title="Configuration" icon="gear" href="/configuration">
+  Set your Redis connection details and enable JadedSync on each server.
+</Card>

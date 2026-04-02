@@ -1,0 +1,170 @@
+---
+title: "Server management"
+description: "Understand instance statuses, capacity, tags, and how to close, open, and auto-shutdown servers in a JadedSync network."
+---
+
+JadedSync tracks every game server as a `ServerInstance` and exposes tools to inspect, filter, and control them from any node in the network.
+
+## Instance statuses
+
+Every server has one of five statuses at any given time. The status is stored in the server's heartbeat document and re-evaluated on each read.
+
+| Status | Description |
+|---|---|
+| `ONLINE` | Server is running and accepting new players. |
+| `FULL` | Server has reached its maximum player capacity (`online == capacity`). Determined automatically — not stored in Redis. |
+| `CLOSED` | Server is not accepting new players and will shut down when the last player leaves. |
+| `MAINTENANCE` | Server is locked. Only accessible by staff. Blocks the server from player-facing discovery. |
+| `UNRESPONSIVE` | No heartbeat received in the last 90 seconds. Set automatically by the `ServerInstance` constructor on read. |
+
+<Note>
+  `FULL` and `UNRESPONSIVE` are computed locally when reading a `ServerInstance` from Redis. They are never written to the heartbeat document. `FULL` is set when `online == capacity` (strict equality), taking precedence over any stored status.
+</Note>
+
+## How capacity works
+
+Capacity is determined by the server's `max-players` value in `server.properties` (exposed via `Bukkit.getServer().getMaxPlayers()`). You do not configure it in JadedSync directly.
+
+`CurrentInstance` exposes three helpers:
+
+```java
+int capacity  = JadedSyncAPI.getCurrentInstance().getCapacity();   // max-players
+int online    = JadedSyncAPI.getCurrentInstance().getOnline();      // current player count
+int openSlots = JadedSyncAPI.getCurrentInstance().getOpenSlots();   // capacity - online
+```
+
+When a `ServerInstance` is loaded from Redis, the same helpers are available on the read-only snapshot:
+
+```java
+instance.getCapacity();
+instance.getOnline();
+instance.getOpenSlots();
+```
+
+## Server tags
+
+Tags let you group servers by role or game mode so you can query them programmatically. Configure tags in each server's `config.yml`:
+
+```yaml
+Server:
+  name: "minigame-1"
+  tags:
+    - "minigame"
+    - "skywars"
+```
+
+Tags are included in every heartbeat document and exposed on both `CurrentInstance` and `ServerInstance`.
+
+### Querying by tag
+
+Use `InstanceMonitor` to find all servers that carry a particular tag. Both methods are blocking Redis calls — run them asynchronously.
+
+```java
+// Single tag — returns all servers tagged "skywars"
+plugin.getInstanceMonitor().fromTagAsync("skywars")
+    .thenAccept(servers -> {
+        for (ServerInstance server : servers) {
+            // handle server
+        }
+    });
+
+// Multiple tags — returns servers that have ANY of the listed tags
+List<String> tags = List.of("skywars", "bedwars");
+plugin.getInstanceMonitor().fromTagsAsync(tags)
+    .thenAccept(servers -> { ... });
+```
+
+You can also check a single instance's tags directly:
+
+```java
+ServerInstance instance = plugin.getInstanceMonitor().getInstance("minigame-1");
+if (instance.hasTag("skywars")) {
+    // ...
+}
+
+Collection<String> allTags = instance.getTags();
+```
+
+## Closing and opening servers
+
+Setting a server to `CLOSED` stops it from accepting new players and starts the auto-shutdown countdown once it empties.
+
+### What CLOSED means
+
+- The server remains online and existing players can continue playing.
+- No new players can join (your lobby or matchmaking logic should check `getStatus()` before sending players).
+- When the last player leaves, the server shuts down automatically.
+
+<Warning>
+  If you close a server that is already empty, it shuts down immediately — there is no grace period for an empty server.
+</Warning>
+
+### Auto-shutdown sequence
+
+There are two shutdown paths:
+
+**1. Closing an already-empty server** — handled inside `CurrentInstance.setStatus()`. If you call `setStatus(CLOSED)` when no players are online, the server shuts down immediately:
+
+```java
+public void setStatus(final InstanceStatus status) {
+    if (status == InstanceStatus.CLOSED && this.getOnline() == 0) {
+        plugin.getServer().shutdown();
+        return;
+    }
+    this.status = status;
+}
+```
+
+**2. Last player leaving a CLOSED server** — handled by `PlayerQuitListener`. When the quitting player was the last one online and the server is `CLOSED`, a **15-second** delayed shutdown is scheduled:
+
+```java
+if (plugin.getServer().getOnlinePlayers().size() == 1
+        && plugin.getInstanceMonitor().getCurrentInstance().getStatus() == InstanceStatus.CLOSED) {
+    plugin.getServer().getScheduler().runTaskLater(plugin,
+        () -> plugin.getServer().shutdown(), 15 * 20);
+}
+```
+
+The 15-second delay gives any in-flight operations time to complete before the JVM exits.
+
+### Closing and opening via the API
+
+You can close or open any server from any node by publishing through `InstanceMonitor`:
+
+```java
+// Close a remote server
+plugin.getInstanceMonitor().getInstanceAsync("minigame-3")
+    .thenAccept(instance -> {
+        if (instance != null) {
+            plugin.getInstanceMonitor().closeInstance(instance);
+        }
+    });
+
+// Open a previously closed server
+plugin.getInstanceMonitor().getInstanceAsync("minigame-3")
+    .thenAccept(instance -> {
+        if (instance != null) {
+            plugin.getInstanceMonitor().openInstance(instance);
+        }
+    });
+```
+
+`closeInstance()` publishes `instance close <name>` on the `jadedsync` channel. The targeted server receives it and calls `setStatus(InstanceStatus.CLOSED)` on itself. `openInstance()` does the same with `instance open <name>`.
+
+## Admin GUIs
+
+JadedSync ships three inventory GUIs for managing servers in-game.
+
+<CardGroup cols={3}>
+  <Card title="InstancesGUI" icon="grid-2x2">
+    A paginated grid showing all known servers. Opened with `/jadedsync instances`. Each icon represents one server, coloured by status.
+  </Card>
+  <Card title="InstanceGUI" icon="monitor">
+    Detailed view of a single server. Shows status, player count, version, address, uptime, and tags. Opened with `/instance gui [server]`.
+  </Card>
+  <Card title="InstancePlayersGUI" icon="users">
+    Lists all players currently on a specific server. Opened with `/instance players [server]`.
+  </Card>
+</CardGroup>
+
+All GUIs require the `jadedsync.admin` permission and can only be opened by a player (not the console).

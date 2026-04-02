@@ -1,0 +1,331 @@
+---
+title: "ServerInstance"
+description: "Reference for ServerInstance, CurrentInstance, InstanceMonitor, and the InstanceStatus enum."
+---
+
+JadedSync tracks every server on your network through Redis heartbeats. Each server writes its state every 5 seconds. When you query the network, JadedSync deserializes those records into `ServerInstance` objects — read-only snapshots of remote servers. The server you are currently running on is represented by the special `CurrentInstance` class, which also writes the heartbeat data.
+
+---
+
+## ServerInstance
+
+`ServerInstance` is a read-only snapshot of a remote server deserialized from its Redis heartbeat record. You obtain instances through `JadedSyncAPI` or `InstanceMonitor`.
+
+### Getters
+
+#### `getName()`
+
+```java
+public String getName()
+```
+
+Returns the server's name as configured in `config.yml` (or resolved from CloudNet).
+
+---
+
+#### `getOnline()`
+
+```java
+public int getOnline()
+```
+
+Returns the number of players currently online on this server as of the last heartbeat.
+
+---
+
+#### `getCapacity()`
+
+```java
+public int getCapacity()
+```
+
+Returns the maximum number of players this server can hold.
+
+---
+
+#### `getOpenSlots()`
+
+```java
+public int getOpenSlots()
+```
+
+Returns `getCapacity() - getOnline()` — the number of available player slots.
+
+---
+
+#### `getVersion()`
+
+```java
+public String getVersion()
+```
+
+Returns the Minecraft version the server is running as a string in `1.X.Y` format (e.g. `"1.20.4"`).
+
+---
+
+#### `getAddress()`
+
+```java
+public String getAddress()
+```
+
+Returns the IP address of the machine the server is running on, as detected at startup.
+
+---
+
+#### `getPort()`
+
+```java
+public int getPort()
+```
+
+Returns the port the server is listening on.
+
+---
+
+#### `getStartTime()`
+
+```java
+public long getStartTime()
+```
+
+Returns the Unix timestamp in milliseconds at which the server was started.
+
+---
+
+#### `getUptime()`
+
+```java
+public long getUptime()
+```
+
+Returns how long (in milliseconds) the server has been running, computed as `System.currentTimeMillis() - startTime`.
+
+---
+
+#### `getLastHeartbeat()`
+
+```java
+public long getLastHeartbeat()
+```
+
+Returns the Unix timestamp in milliseconds of the most recent heartbeat message received from this server. If this value is more than 90 seconds in the past, the server's status is automatically set to `UNRESPONSIVE`.
+
+---
+
+#### `getStatus()`
+
+```java
+public InstanceStatus getStatus()
+```
+
+Returns the current `InstanceStatus` of this server. See the [InstanceStatus](#instancestatus) section below for possible values. Status is determined at deserialization time:
+
+- If the last heartbeat is older than 90 seconds → `UNRESPONSIVE`
+- If `online == capacity` → `FULL`
+- Otherwise → the value stored in the heartbeat record
+
+---
+
+#### `getPlayers()`
+
+```java
+public List<UUID> getPlayers()
+```
+
+Returns the list of UUIDs of players who were online on this server at the time of the last heartbeat.
+
+---
+
+#### `getTags()`
+
+```java
+public Collection<String> getTags()
+```
+
+Returns the collection of tag strings associated with this server. Tags are configured in the server's `config.yml` and are broadcast with every heartbeat.
+
+---
+
+#### `getIntegration(String integration)`
+
+```java
+public String getIntegration(@NotNull final String integration)
+```
+
+Returns the JSON string stored for the given integration ID on this server's heartbeat record. Returns `""` if the integration has no data.
+
+<ParamField body="integration" type="String" required>
+  The ID of the integration to retrieve.
+</ParamField>
+
+---
+
+#### `hasTag(String tag)`
+
+```java
+public boolean hasTag(@NotNull final String tag)
+```
+
+Returns `true` if this server's tag list contains the given tag string.
+
+<ParamField body="tag" type="String" required>
+  The tag to check for.
+</ParamField>
+
+---
+
+## InstanceStatus
+
+`InstanceStatus` is an enum that represents the operational state of a server instance.
+
+| Value | Meaning |
+|---|---|
+| `ONLINE` | The server is running normally and accepting players. |
+| `FULL` | Automatically set when `online == capacity`. No open slots remain. |
+| `UNRESPONSIVE` | Automatically set when the last heartbeat was more than 90 seconds ago. |
+| `CLOSED` | The server is not accepting new players. It will shut down when the last player leaves. |
+| `MAINTENANCE` | The server is locked for maintenance and is only accessible by staff. |
+
+`FULL` and `UNRESPONSIVE` are computed at deserialization time and are never stored in Redis directly. `ONLINE`, `CLOSED`, and `MAINTENANCE` are the values that a running server writes to its own heartbeat.
+
+---
+
+## CurrentInstance
+
+`CurrentInstance` is the self-representation of the running server. It is not deserialized from Redis — it is constructed at plugin startup and kept in memory. Unlike `ServerInstance`, it has mutable state and is responsible for writing heartbeat records.
+
+You obtain the `CurrentInstance` via:
+
+```java
+CurrentInstance current = JadedSyncAPI.getCurrentInstance();
+```
+
+`CurrentInstance` exposes the same getters as `ServerInstance` (`getName()`, `getOnline()`, `getCapacity()`, `getOpenSlots()`, `getPort()`, `getAddress()`, `getStartTime()`, `getUptime()`, `getStatus()`, `getTags()`, `hasTag()`, `getIntegration()`), plus the following additional methods:
+
+### `setStatus(InstanceStatus status)`
+
+```java
+public void setStatus(final InstanceStatus status)
+```
+
+Updates the status of the current server. If set to `CLOSED` and there are no players online, the server shuts down immediately. Otherwise, the new status is broadcast in the next heartbeat.
+
+### `addTag(String tag)`
+
+```java
+public void addTag(@NotNull final String tag)
+```
+
+Adds a tag to the current server's tag list. The tag will appear in the next heartbeat.
+
+### `removeTag(String tag)`
+
+```java
+public void removeTag(@NotNull final String tag)
+```
+
+Removes a tag from the current server's tag list.
+
+---
+
+## InstanceMonitor
+
+`InstanceMonitor` is the internal manager that owns the `CurrentInstance` and provides methods for querying all servers. You access its functionality through `JadedSyncAPI`, but the methods map directly:
+
+### `getInstances()`
+
+```java
+public Collection<ServerInstance> getInstances()
+```
+
+Returns a `Collection<ServerInstance>` of all servers currently registered in Redis. Blocking — call asynchronously.
+
+### `getInstancesAsync()`
+
+```java
+public CompletableFuture<Collection<ServerInstance>> getInstancesAsync()
+```
+
+Async wrapper around `getInstances()`.
+
+### `getInstance(String name)`
+
+```java
+public ServerInstance getInstance(@NotNull final String name)
+```
+
+Returns the `ServerInstance` for the given server name, or `null` if no record exists. Blocking — call asynchronously.
+
+### `getInstanceAsync(String name)`
+
+```java
+public CompletableFuture<ServerInstance> getInstanceAsync(@NotNull final String name)
+```
+
+Async wrapper around `getInstance(String)`.
+
+### `fromTag(String tag)`
+
+```java
+public Collection<ServerInstance> fromTag(@NotNull final String tag)
+```
+
+Returns all instances that have the given tag. Blocking — call asynchronously.
+
+### `fromTagAsync(String tag)`
+
+```java
+public CompletableFuture<Collection<ServerInstance>> fromTagAsync(@NotNull final String tag)
+```
+
+Async wrapper around `fromTag(String)`.
+
+### `fromTags(Collection<String> tags)`
+
+```java
+public Collection<ServerInstance> fromTags(@NotNull final Collection<String> tags)
+```
+
+Returns all instances that have **any** of the given tags. Blocking — call asynchronously.
+
+### `fromTagsAsync(Collection<String> tags)`
+
+```java
+public CompletableFuture<Collection<ServerInstance>> fromTagsAsync(@NotNull final Collection<String> tags)
+```
+
+Async wrapper around `fromTags(Collection<String>)`.
+
+### `closeInstance(ServerInstance instance)`
+
+```java
+public void closeInstance(@NotNull final ServerInstance instance)
+```
+
+Publishes an `instance close <name>` event to Redis. The target server receives this via pub/sub and calls `setStatus(InstanceStatus.CLOSED)` on itself.
+
+### `openInstance(ServerInstance instance)`
+
+```java
+public void openInstance(@NotNull final ServerInstance instance)
+```
+
+Publishes an `instance open <name>` event to Redis, instructing the target server to return to `ONLINE` status.
+
+---
+
+## Example: find an available server by tag
+
+```java
+JadedSyncAPI.getInstancesAsync().thenAccept(instances -> {
+    instances.stream()
+        .filter(i -> i.hasTag("survival"))
+        .filter(i -> i.getStatus() == InstanceStatus.ONLINE)
+        .filter(i -> i.getOpenSlots() > 0)
+        .min(Comparator.comparingInt(ServerInstance::getOnline))
+        .ifPresent(target -> {
+            JadedSyncAPI.sendToServer(player.getUniqueId(), target);
+        });
+});
+```

@@ -1,0 +1,171 @@
+---
+title: "Admin commands"
+description: "Full reference for the /instance and /jadedsync commands, including all subcommands, arguments, and permission requirements."
+---
+
+JadedSync registers two commands: `/instance` for per-server management and inspecting remote servers, and `/jadedsync` (alias `/js`) for network-wide GUI views.
+
+## Permission
+
+Both commands require the `jadedsync.admin` permission. There is no finer-grained permission structure — either a sender has `jadedsync.admin` or they cannot use any JadedSync command.
+
+## `/instance`
+
+Manages and inspects server instances. Most subcommands are console-safe; GUI subcommands require a player sender.
+
+### `/instance` (no arguments)
+
+Prints statistics for the current server to the sender's chat.
+
+```
+/instance
+```
+
+**Output includes:** server name, player count / capacity, Minecraft version, IP address and port, current status, and formatted uptime.
+
+**Console-safe:** Yes.
+
+---
+
+### `/instance close [server]`
+
+Marks a server as `CLOSED`. A closed server stops accepting new players and shuts down automatically when the last player leaves.
+
+```
+/instance close
+/instance close <server>
+```
+
+| Argument | Required | Description |
+|---|---|---|
+| `server` | No | Name of the remote server to close. Omit to close the current server. |
+
+**Console-safe:** Yes.
+
+<Warning>
+  Closing an already-empty server triggers an immediate shutdown with no confirmation prompt.
+</Warning>
+
+---
+
+### `/instance open [server]`
+
+Reopens a `CLOSED` server, setting its status back to `ONLINE`.
+
+```
+/instance open
+/instance open <server>
+```
+
+| Argument | Required | Description |
+|---|---|---|
+| `server` | No | Name of the remote server to open. Omit to open the current server. |
+
+Returns an error if the target server is not in the `CLOSED` state.
+
+**Console-safe:** Yes.
+
+---
+
+### `/instance players [server]`
+
+Opens the `InstancePlayersGUI` for a server, showing all players currently online on it.
+
+```
+/instance players
+/instance players <server>
+```
+
+| Argument | Required | Description |
+|---|---|---|
+| `server` | No | Name of the remote server to inspect. Omit to view the current server. |
+
+**Console-safe:** No — requires a player sender.
+
+---
+
+### `/instance view <server>`
+
+Prints statistics for a remote server to the sender's chat, in the same format as the no-argument `/instance` output.
+
+```
+/instance view <server>
+```
+
+| Argument | Required | Description |
+|---|---|---|
+| `server` | Yes | Name of the server to view. |
+
+**Output includes:** name, player count / capacity, version, address and port, status, and uptime.
+
+If the target name matches the current server, the command falls back to the local stats path.
+
+**Console-safe:** Yes.
+
+---
+
+### `/instance gui [server]`
+
+Opens the `InstanceGUI` for a server, showing its detailed status, player count, version, address, uptime, and tags in an inventory interface.
+
+```
+/instance gui
+/instance gui <server>
+```
+
+| Argument | Required | Description |
+|---|---|---|
+| `server` | No | Name of the remote server to inspect. Omit to view the current server. |
+
+**Console-safe:** No — requires a player sender.
+
+---
+
+## `/jadedsync` (alias `/js`)
+
+Provides network-wide GUI views. All subcommands require a player sender.
+
+<Note>
+  `/jadedsync` with no arguments currently shows no output. You must provide a subcommand.
+</Note>
+
+### `/jadedsync instances` or `/jadedsync servers`
+
+Opens the `InstancesGUI`, a paginated grid showing every known server in the network. Each slot represents one server with its status, player count, and tags.
+
+```
+/jadedsync instances
+/jadedsync servers
+```
+
+**Console-safe:** No.
+
+---
+
+### `/jadedsync players` or `/jadedsync online`
+
+Opens the `PlayersGUI`, showing all players currently online across the entire network.
+
+```
+/jadedsync players
+/jadedsync online
+```
+
+**Console-safe:** No.
+
+---
+
+## Quick reference
+
+| Command | Console | Description |
+|---|---|---|
+| `/instance` | Yes | View current server stats |
+| `/instance close [server]` | Yes | Mark server as CLOSED |
+| `/instance open [server]` | Yes | Reopen a CLOSED server |
+| `/instance players [server]` | No | Open player list GUI |
+| `/instance view <server>` | Yes | View remote server stats in chat |
+| `/instance gui [server]` | No | Open server detail GUI |
+| `/jadedsync instances` | No | Open all-servers grid GUI |
+| `/jadedsync servers` | No | Alias for `/jadedsync instances` |
+| `/jadedsync players` | No | Open network players GUI |
+| `/jadedsync online` | No | Alias for `/jadedsync players` |

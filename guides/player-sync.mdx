@@ -1,0 +1,187 @@
+---
+title: "Player sync"
+description: "Learn what player data JadedSync stores in Redis, when it is written and deleted, and how to read and update it from any server."
+---
+
+JadedSync keeps a live session document in Redis for every player connected to the network. Any server can read a player's data — including their skin, current server, and integration blobs — without that player being locally online.
+
+## What data is synced
+
+Each player session is stored at `jadedsync:players:<uuid>` as a JSON document. The `JadedSyncPlayer` class maps directly to this document.
+
+| Field | Type | Description |
+|---|---|---|
+| `uuid` | `UUID` | The player's unique Minecraft UUID. |
+| `name` | `String` | The player's current username. |
+| `skin` | `String` | Base64-encoded texture value from the player's profile. |
+| `joinedTime` | `long` | Unix timestamp (ms) of when the player joined the network this session. |
+| `server` | `String` | Name of the game server the player joined on. |
+| `integrations` | `Map<String, String>` | Arbitrary JSON blobs keyed by integration ID. |
+
+### Skin data
+
+The skin value is the raw `textures` profile property, read from the live `Player` object at join time using Paper's `PlayerProfile` API:
+
+```java
+for (ProfileProperty property : player.getPlayerProfile().getProperties()) {
+    if (property.getName().equals("textures")) {
+        this.skin = property.getValue(); // base64 string
+    }
+}
+```
+
+This lets any server render the player's head in GUIs without the player being online locally — pass the base64 string directly to a `SkullMeta` or equivalent.
+
+## When data is written
+
+Player data is created on `PlayerJoinEvent` on the Bukkit plugin. A `JadedSyncPlayer` is constructed from the live `Player` object, registered in the local `JadedSyncPlayerManager`, and written asynchronously to Redis:
+
+```java
+JadedSyncPlayer syncPlayer = new JadedSyncPlayer(plugin, player);
+plugin.getJadedSyncPlayerManager().addPlayer(syncPlayer);
+syncPlayer.syncData(); // writes jadedsync:players:<uuid>
+```
+
+`syncData()` serialises the player to JSON and writes it via `Redis.set()`:
+
+```java
+public void syncData() {
+    plugin.getServer().getScheduler().runTaskAsynchronously(plugin, () -> {
+        plugin.getRedis().set("jadedsync:players:" + this.uuid.toString(), this.toJson());
+    });
+}
+```
+
+## When data is deleted
+
+Session data is deleted by the Velocity `DisconnectListener` when the player fully disconnects from the proxy:
+
+```java
+@Subscribe
+public void onDisconnect(DisconnectEvent event) {
+    plugin.getRedis().del("jadedsync:players:" + event.getPlayer().getUniqueId());
+}
+```
+
+<Note>
+  Data is **not** deleted when a player transfers between game servers. The session document persists in Redis throughout the entire network session, only being removed when Velocity fires `DisconnectEvent`.
+</Note>
+
+## Accessing player data
+
+### By UUID
+
+```java
+// Synchronous — call from an async context
+JadedSyncPlayer player = JadedSyncAPI.getPlayer(uuid);
+if (player != null) {
+    String name   = player.getName();
+    String server = player.getServer();
+    String skin   = player.getSkin();
+    long joined   = player.getJoinedTime();
+}
+
+// Asynchronous — safe to call from the main thread
+JadedSyncAPI.getPlayerAsync(uuid).thenAccept(player -> {
+    if (player != null) {
+        // use player data
+    }
+});
+```
+
+`getPlayer(UUID)` first checks the local `JadedSyncPlayerManager` cache, then falls back to Redis. If the player does not exist in either place, it returns `null`.
+
+### By username
+
+```java
+JadedSyncAPI.getPlayerAsync(username).thenAccept(player -> {
+    if (player != null) {
+        UUID uuid = player.getUniqueId();
+    }
+});
+```
+
+The username lookup scans all `jadedsync:players:*` keys and returns the first match. Prefer UUID lookups when you already have the UUID.
+
+### All online players
+
+```java
+// Synchronous — call from an async context
+JadedSyncPlayerMap allPlayers = JadedSyncAPI.getPlayers();
+int networkCount = allPlayers.size();
+
+// Asynchronous
+JadedSyncAPI.getPlayersAsync().thenAccept(players -> {
+    players.forEach((uuid, syncPlayer) -> {
+        // process each player
+    });
+});
+```
+
+`getPlayers()` scans all `jadedsync:players:*` keys and returns a `JadedSyncPlayerMap` (a `UUID`-keyed map with username lookup support).
+
+### A specific subset of players
+
+```java
+Collection<UUID> uuids = match.getPlayerUuids();
+JadedSyncAPI.getPlayersAsync(uuids).thenAccept(players -> {
+    for (JadedSyncPlayer p : players) {
+        // players that were not found in Redis are silently skipped
+    }
+});
+```
+
+### Checking existence without fetching
+
+```java
+JadedSyncAPI.hasPlayerAsync(uuid).thenAccept(exists -> {
+    if (!exists) {
+        // player is not online anywhere in the network
+    }
+});
+```
+
+## Updating and syncing data
+
+### Integration blobs
+
+Integration-specific data is stored as raw JSON strings in the `integrations` map. Read and write them using the integration's registered ID:
+
+```java
+JadedSyncPlayer syncPlayer = JadedSyncAPI.getPlayer(uuid);
+String json = syncPlayer.getIntegration("my-integration"); // "{}" if not set
+
+// Update all integrations from registered Integration objects
+syncPlayer.updateIntegrations();
+
+// Update a single integration
+syncPlayer.updateIntegration("my-integration");
+
+// Push changes to Redis
+syncPlayer.syncData();
+```
+
+`updateIntegrations()` calls `Integration.getPlayerIntegration(player)` for every registered integration and caches the returned JSON. Call `syncData()` after updating to persist the changes.
+
+### Convenience method
+
+`JadedSyncAPI.updatePlayerIntegrations()` combines `updateIntegrations()` and `syncData()` in one call for a locally online player:
+
+```java
+// player is a Bukkit Player object
+JadedSyncAPI.updatePlayerIntegrations(player);
+```
+
+<Warning>
+  All `getPlayer()`, `getPlayers()`, and `hasPlayer()` methods that access Redis are blocking. Always call them from an asynchronous context or use the `*Async()` variants to avoid stalling the main thread.
+</Warning>
+
+## Cached network player count
+
+For lightweight display purposes (scoreboards, tab lists), use the cached count instead of querying Redis:
+
+```java
+int networkPlayerCount = JadedSyncAPI.getPlayerCount();
+```
+
+This value is updated every 30 seconds by summing the `online` field across all server heartbeat documents.

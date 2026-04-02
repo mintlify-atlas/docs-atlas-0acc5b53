@@ -1,97 +1,63 @@
 ---
-title: "Introduction"
-description: "Welcome to the new home for your documentation"
+title: "JadedSync"
+description: "Cross-server data synchronization for Paper/Velocity Minecraft networks using Redis."
 ---
 
-## Setting up
+JadedSync is a plugin for Minecraft networks that keeps your servers in sync. It runs on each Paper game server and your Velocity proxy, using Redis as the backbone to share player data, track server health, and route messages across your entire network in real time.
 
-Get your documentation site up and running in minutes.
+Whether you want to display a network-wide player count, move players between servers programmatically, or build a plugin that works seamlessly across multiple backend servers, JadedSync provides the tools to do it.
 
-<Card
-  title="Start here"
-  icon="rocket"
-  href="/quickstart"
-  horizontal
->
-  Follow our three step quickstart guide.
-</Card>
-
-## Make it yours
-
-Design a docs site that looks great and empowers your users.
-
-<Columns cols={2}>
-  <Card
-    title="Edit locally"
-    icon="pen-to-square"
-    href="/development"
-  >
-    Edit your docs locally and preview them in real time.
+<CardGroup cols={2}>
+  <Card title="Installation" icon="download" href="/installation">
+    Download and install JadedSync on your Paper and Velocity servers.
   </Card>
-  <Card
-    title="Customize your site"
-    icon="palette"
-    href="/essentials/settings"
-  >
-    Customize the design and colors of your site to match your brand.
+  <Card title="Configuration" icon="gear" href="/configuration">
+    Connect JadedSync to Redis and configure your server settings.
   </Card>
-    <Card
-    title="Set up navigation"
-    icon="map"
-    href="/essentials/navigation"
-  >
-    Organize your docs to help users find what they need and succeed with your product.
+  <Card title="How It Works" icon="diagram-project" href="/guides/how-it-works">
+    Understand the Redis-backed architecture powering JadedSync.
   </Card>
-  <Card
-    title="API documentation"
-    icon="terminal"
-    href="/api-reference/introduction"
-  >
-    Auto-generate API documentation from OpenAPI specifications.
+  <Card title="Developer API" icon="code" href="/api/overview">
+    Build cross-server features with the JadedSync plugin API.
   </Card>
-</Columns>
+</CardGroup>
 
-## Create beautiful pages
+## Key features
 
-Everything you need to create world-class documentation.
+<CardGroup cols={2}>
+  <Card title="Player sync" icon="users" href="/guides/player-sync">
+    Player data — name, skin, current server, and custom integration blobs — is stored in Redis and accessible from any server on the network.
+  </Card>
+  <Card title="Server monitoring" icon="server" href="/guides/server-management">
+    Every server broadcasts a heartbeat every 5 seconds. Track status (Online, Full, Closed, Maintenance) and detect unresponsive servers automatically.
+  </Card>
+  <Card title="Cross-server messaging" icon="paper-plane" href="/guides/cross-server-messaging">
+    Send chat messages and transfer players to other servers with a single API call — no manual BungeeCord plugin messages required.
+  </Card>
+  <Card title="Integration API" icon="plug" href="/api/integration">
+    Attach custom JSON data to players and servers. Receive and send messages across the network from within your own plugin.
+  </Card>
+  <Card title="Dynamic proxy registration" icon="network-wired" href="/guides/how-it-works">
+    Backend servers automatically register and deregister with the Velocity proxy on start and stop — no manual velocity.toml edits needed.
+  </Card>
+  <Card title="Built-in integrations" icon="puzzle-piece" href="/integrations/overview">
+    LuckPerms rank sync and PlaceholderAPI support are included out of the box.
+  </Card>
+</CardGroup>
 
-<Columns cols={2}>
-  <Card
-    title="Write with MDX"
-    icon="pen-fancy"
-    href="/essentials/markdown"
-  >
-    Use MDX to style your docs pages.
-  </Card>
-  <Card
-    title="Code samples"
-    icon="code"
-    href="/essentials/code"
-  >
-    Add sample code to demonstrate how to use your product.
-  </Card>
-  <Card
-    title="Images"
-    icon="image"
-    href="/essentials/images"
-  >
-    Display images and other media.
-  </Card>
-  <Card
-    title="Reusable snippets"
-    icon="recycle"
-    href="/essentials/reusable-snippets"
-  >
-    Write once and reuse across your docs.
-  </Card>
-</Columns>
+## Get started
 
-## Need inspiration?
-
-<Card
-  title="See complete examples"
-  icon="stars"
-  href="https://mintlify.com/customers"
->
-  Browse our showcase of exceptional documentation sites.
-</Card>
+<Steps>
+  <Step title="Install the plugin">
+    Drop the JadedSync JAR onto each of your Paper servers and your Velocity proxy. See the [Installation guide](/installation) for download instructions.
+  </Step>
+  <Step title="Configure Redis">
+    Edit `config.yml` on each server to point to your Redis instance and set `Redis.set: true`. See the [Configuration guide](/configuration).
+  </Step>
+  <Step title="Start your servers">
+    Launch your servers. JadedSync will connect to Redis, register each backend with the proxy, and begin syncing player and server data automatically.
+  </Step>
+  <Step title="Use the API (optional)">
+    Add JadedSync as a Maven dependency and use `JadedSyncAPI` to build cross-server features in your own plugins. See the [Developer API](/api/overview).
+  </Step>
+</Steps>
